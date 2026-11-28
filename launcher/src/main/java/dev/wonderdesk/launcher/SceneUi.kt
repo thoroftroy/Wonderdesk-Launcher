@@ -84,9 +84,9 @@ fun LockPanel(source: Source, tick: Int, onChange: () -> Unit) {
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Layout", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { LockLook.LAYOUTS.forEach { (k, l) -> Chip(l, look.layout == k, { update(look.copy(layout = k)) }) } }
+                Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { LockLook.LAYOUTS.forEach { (k, l) -> Chip(l, look.layout == k, { update(look.copy(layout = k)) }) } }
                 Text("Clock style", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { LockLook.STYLES.forEach { (k, l) -> Chip(l, look.style == k, { update(look.copy(style = k)) }) } }
+                Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { LockLook.STYLES.forEach { (k, l) -> Chip(l, look.style == k, { update(look.copy(style = k)) }) } }
             }
         }
         PanelDivider()
@@ -113,13 +113,13 @@ fun CustomSceneEditor(onDismiss: () -> Unit) {
                 PhoneThumb(preview, "Preview")
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("World", style = MaterialTheme.typography.labelLarge)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("aqua", "bliss", "super").forEach { b -> Chip(SceneConfig.name(b), cfg.base == b, { cfg = cfg.copy(base = b) }) } }
+                    Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("aqua", "bliss", "super").forEach { b -> Chip(SceneConfig.name(b), cfg.base == b, { cfg = cfg.copy(base = b) }) } }
                     Text("Colour shift ${cfg.hueShift}°", style = MaterialTheme.typography.labelLarge)
                     Slider(cfg.hueShift.toFloat(), { cfg = cfg.copy(hueShift = it.toInt()) }, valueRange = 0f..350f)
                 }
             }
             Text("Time of day", style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip("Follow the clock", cfg.fixedHour < 0 && cfg.daySpeed == 1, { cfg = cfg.copy(fixedHour = -1f, daySpeed = 1) })
                 Chip("Fast day", cfg.fixedHour < 0 && cfg.daySpeed == 60, { cfg = cfg.copy(fixedHour = -1f, daySpeed = 60) })
                 Chip("Very fast", cfg.fixedHour < 0 && cfg.daySpeed == 360, { cfg = cfg.copy(fixedHour = -1f, daySpeed = 360) })
@@ -127,7 +127,7 @@ fun CustomSceneEditor(onDismiss: () -> Unit) {
             }
             if (cfg.fixedHour >= 0) { Text("Always ${"%d:%02d".format(cfg.fixedHour.toInt(), ((cfg.fixedHour % 1) * 60).toInt())}", style = MaterialTheme.typography.labelMedium); Slider(cfg.fixedHour, { cfg = cfg.copy(fixedHour = it) }, valueRange = 0f..23.9f) }
             SwitchRow("Random events", cfg.events, { cfg = cfg.copy(events = it) }, subtitle = "Shooting stars, fish, rainbows, comets", icon = WonderIcons.Bolt, tint = Color(0xFFF2A516))
-            if (cfg.events) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1 to "Rare", 2 to "Now and then", 3 to "Often").forEach { (v, l) -> Chip(l, cfg.eventRate == v, { cfg = cfg.copy(eventRate = v) }) } }
+            if (cfg.events) Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1 to "Rare", 2 to "Now and then", 3 to "Often").forEach { (v, l) -> Chip(l, cfg.eventRate == v, { cfg = cfg.copy(eventRate = v) }) } }
             SwitchRow("Turn red when the battery is low", cfg.batteryTint, { cfg = cfg.copy(batteryTint = it) }, icon = WonderIcons.Warning, tint = Color(0xFFE5483C))
             SwitchRow("Glow while charging", cfg.chargingGlow, { cfg = cfg.copy(chargingGlow = it) }, icon = WonderIcons.Bolt, tint = Color(0xFF2E9E44))
             Text("Rules", style = MaterialTheme.typography.labelLarge)
@@ -149,13 +149,13 @@ private fun RuleDialog(onDismiss: () -> Unit, onAdd: (Rule) -> Unit) {
     WonderDialog(onDismissRequest = onDismiss, title = { Text("New rule") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("When", style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip("Time of day", kind == "hours", { kind = "hours"; a = 22; b = 6 }); Chip("Charging", kind == "charging", { kind = "charging" }); Chip("Battery low", kind == "battery", { kind = "battery"; a = 20 })
             }
             if (kind == "hours") { Text("From $a:00", style = MaterialTheme.typography.labelMedium); Slider(a.toFloat(), { a = it.toInt() }, valueRange = 0f..23f, steps = 22); Text("Until $b:00", style = MaterialTheme.typography.labelMedium); Slider(b.toFloat(), { b = it.toInt() }, valueRange = 0f..23f, steps = 22) }
             if (kind == "battery") { Text("Below $a%", style = MaterialTheme.typography.labelMedium); Slider(a.toFloat(), { a = it.toInt() }, valueRange = 5f..60f) }
             Text("Then use", style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip("Same world", base.isEmpty(), { base = "" }); listOf("aqua", "bliss", "super").forEach { x -> Chip(SceneConfig.name(x), base == x, { base = x }) }
             }
             Text("Shift the colours by $hue°", style = MaterialTheme.typography.labelMedium); Slider(hue.toFloat(), { hue = it.toInt() }, valueRange = 0f..350f)

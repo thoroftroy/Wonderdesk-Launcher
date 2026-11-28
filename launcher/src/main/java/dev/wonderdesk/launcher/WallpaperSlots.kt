@@ -105,7 +105,7 @@ fun WallpaperSlots(toast: (String) -> Unit) {
             }
             if (s.kind == "photos" && s.files.size > 1) {
                 Text("Next photo every", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10 to "10 s", 30 to "30 s", 60 to "1 min", 300 to "5 min", 900 to "15 min", 3600 to "1 hour").forEach { (v, l) -> Chip(l, s.seconds == v, { saved(slot, s.copy(seconds = v)) }) }
                 }
             }
@@ -254,7 +254,7 @@ private fun QuickSetup(tick: Int, changed: () -> Unit, toast: (String) -> Unit, 
                 WpConfig.setDayNight(context, false); WpConfig.setSource(context, "all", Source("scene", id)); make(false); if (id == "custom") editCustom()
             }
             var previewing by remember { mutableStateOf<String?>(null) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Preview full screen", style = MaterialTheme.typography.labelMedium, color = p.secondaryText)
                 listOf("aqua" to "Aqua", "bliss" to "Bliss", "super" to "Super").forEach { (id, label) -> Chip(label, false, { previewing = id }) }
             }
@@ -280,7 +280,7 @@ private fun QuickSetup(tick: Int, changed: () -> Unit, toast: (String) -> Unit, 
 private fun SceneTiles(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     val context = LocalContext.current
     val p = wonderPalette()
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { (id, label) ->
             val on = id == selected
             val thumb by produceState<ImageBitmap?>(null, id) {

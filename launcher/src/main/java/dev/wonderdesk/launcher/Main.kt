@@ -1383,7 +1383,7 @@ private fun WidgetMenu(activity: MainActivity, w: Item.Widget, onMove: () -> Uni
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Size", style = MaterialTheme.typography.titleSmall)
             val sizes = (1..s.cols).flatMap { cw -> (1..s.rows).map { ch -> cw to ch } }.filter { (cw, ch) -> Home.fits(current.page, current.x, current.y, cw, ch, current.id) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 sizes.forEach { (cw, ch) -> Chip("$cw×$ch", cw == current.w && ch == current.h, { Home.update(context, current.copy(w = cw, h = ch)) }) }
             }
             Panel {

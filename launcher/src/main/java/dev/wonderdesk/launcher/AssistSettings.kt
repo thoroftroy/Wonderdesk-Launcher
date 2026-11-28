@@ -62,7 +62,7 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
             PanelDivider()
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Menu colour", style = MaterialTheme.typography.titleSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AssistActions.ACCENTS.forEach { (id, label) ->
                         val col = AssistActions.accent(id, p.accent)
                         Row(Modifier.clip(RoundedCornerShape(20.dp)).background(if (accent == id) col.copy(alpha = .18f) else Color.Transparent).clickable { accent = id; AssistActions.set(context, "accent", id) }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -107,7 +107,7 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
                 Text("Pick what the menu holds. Recording shortcuts change with what the recorder is doing: Record becomes Stop, Clip appears in clip mode.", style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
                 listOf("System", "Recording", "Quick", "Ripple", "Apps").forEach { group ->
                     Text(group, style = MaterialTheme.typography.labelLarge, color = p.accent)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AssistActions.CATALOG.filter { it.group == group }.forEach { a -> Chip(a.label, a.id in chosen, { chosen = if (a.id in chosen) chosen - a.id else chosen + a.id; AssistActions.setChosen(context, chosen) }) }
                     }
                 }
