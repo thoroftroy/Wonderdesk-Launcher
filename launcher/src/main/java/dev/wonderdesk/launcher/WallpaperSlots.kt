@@ -115,6 +115,7 @@ fun WallpaperSlots(toast: (String) -> Unit) {
 
     QuickSetup(tick, { tick++ }, toast) { editingScene = true }
     SunPanel()
+    WeatherPanel()
     LooksPanel(toast)
     Panel(title = "Wallpaper", footer = if (dayNight) "Each look can be a Wonderdesk style, a photo, a slideshow or a video. They swap by themselves at the hours below." else "One wallpaper all day. Turn on day and night to have a different one after dark.") {
         if (!took) {
@@ -309,6 +310,25 @@ private fun SunPanel() {
     Panel(title = "Real sunrise and sunset", footer = "Uses the last position Android already knows, only to work out when the sun rises and sets. It is never sent anywhere.") {
         SwitchRow("Match the real sun", on, { on = it; Sun.setFollowing(context, it) }, subtitle = if (t == null) "No sunrise or sunset today at this position" else "Today: sunrise ${Sun.label(t.first)}, sunset ${Sun.label(t.second)}" + if (!Sun.hasPosition(context)) " (estimated from your time zone)" else "", icon = WonderIcons.WbSunny, tint = Color(0xFFE39A12))
         if (on && !perm) { PanelDivider(); ListRow("Allow location for exact times", subtitle = "Approximate location is enough", icon = WonderIcons.LocationOn, tint = Color(0xFF1E7FE8), chevron = true, onClick = { ask.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }) }
+    }
+}
+
+/** The real weather and the seasons in the animated wallpapers, with a way to try each one. */
+@Composable
+private fun WeatherPanel() {
+    val context = LocalContext.current
+    var live by remember { mutableStateOf(run { Weather.load(context); Weather.live }) }
+    var seasons by remember { mutableStateOf(Weather.seasons) }
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(live) { while (live) { tick++; kotlinx.coroutines.delay(3000) } }
+    var previewing by remember { mutableStateOf(false) }
+    if (previewing) ScenePreview("theme") { previewing = false }
+    Panel(title = "Weather and seasons", footer = "Seasons come from the date and which half of the world you are in, worked out on the phone. Live weather is off unless you turn it on: then, at most every 30 minutes and only while the wallpaper is showing, your position rounded to about 10 km is sent to Open-Meteo, a free weather service. Space has no weather. Battery Saver draws less and stops updates.") {
+        SwitchRow("Follow the seasons", seasons, { seasons = it; Weather.setSeasons(context, it) }, subtitle = Weather.season()?.let { "Now: ${it.label}" } ?: if (seasons) "No seasons this close to the equator" else "Off")
+        PanelDivider()
+        SwitchRow("Show the real weather", live, { live = it; Weather.setLive(context, it) }, subtitle = remember(tick, live) { Weather.describe() })
+        PanelDivider()
+        ListRow("Try each weather and season", subtitle = "Rain, snow, fog, a storm, and all four seasons on the animated wallpaper", icon = WonderIcons.Visibility, tint = Color(0xFF1E7FE8), chevron = true, onClick = { previewing = true })
     }
 }
 

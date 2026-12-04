@@ -1,5 +1,11 @@
 # Launcher changelog
 
+## v0.13.0
+
+- **Seasons and the real weather in the animated wallpapers.** Spring petals, autumn leaves and a cooler winter light follow the date and your half of the world. Turn on Show the real weather (Desktop and wallpaper, Weather and seasons) and clouds dim the sky, rain falls (or rings spread on the water above you in Aqua), snow drifts, fog rolls in and storms flash. It updates at most every 30 minutes, only while the wallpaper is showing, by sending your position rounded to about 10 km to Open-Meteo; it is off until you turn it on, and an old report is never shown as current
+- Try each weather and season from the full screen scene preview without changing anything
+- Battery Saver draws fewer raindrops and snowflakes and stops weather updates
+
 ## v0.12.0
 
 - The floating button has a new Save last seconds action while Memories is in clip mode, which saves what just happened without stopping clip mode

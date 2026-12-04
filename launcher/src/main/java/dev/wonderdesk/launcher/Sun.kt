@@ -29,6 +29,8 @@ object Sun {
     fun following(c: Context): Boolean { if (!loaded) load(c); return follow }
     fun setFollowing(c: Context, on: Boolean) { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("follow", on).apply(); follow = on; loaded = true }
     fun hasLocationPermission(c: Context) = c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    /** The last known position (latitude, longitude), or null. */
+    fun position(): Pair<Double, Double>? = if (lat.isNaN()) null else lat to lon
     fun hasPosition(c: Context): Boolean { if (!loaded) load(c); return !lat.isNaN() }
 
     /** Reads the last known position, if allowed, and keeps it. Cheap; call when the launcher comes to the front. */

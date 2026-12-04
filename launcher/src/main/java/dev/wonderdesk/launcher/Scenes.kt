@@ -814,6 +814,7 @@ class SceneRunner(private val w: Int, private val h: Int) {
     private val env = Env(12f, 100, false)
     private var clock = 0f
     private val hue = Paint()
+    private val weather = WeatherLayer(w, h)
 
     private fun scene(id: String) = scenes.getOrPut(id) { when (id) { "bliss" -> BlissScene(w, h); "super" -> SuperScene(w, h); else -> AquaScene(w, h) } }
 
@@ -839,7 +840,10 @@ class SceneRunner(private val w: Int, private val h: Int) {
         val now = java.time.LocalTime.now()
         val real = now.hour + now.minute / 60f + now.second / 3600f
         env.hour = if (cfg.fixedHour >= 0) cfg.fixedHour else if (cfg.daySpeed == 1) Sun.sceneHour(real) else (real + clock * cfg.daySpeed / 3600f) % 24f
-        scene(effective(cfg).first).step(dt, env, cfg)
+        val base = effective(cfg).first
+        scene(base).step(dt, env, cfg)
+        weather.lowPower = Weather.lowPower
+        weather.step(dt, base, Weather.conditions(), Weather.season())
     }
 
     fun draw(c: Canvas, cfg: SceneConfig) {
@@ -853,6 +857,7 @@ class SceneRunner(private val w: Int, private val h: Int) {
             hue.colorFilter = ColorMatrixColorFilter(cm)
             c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), hue); s.draw(c, env, cfg); c.restore()
         } else s.draw(c, env, cfg)
+        weather.draw(c, base, Weather.conditions(), Weather.season(), nightness(env.hour))
         if (cfg.chargingGlow && env.charging) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             p.shader = LinearGradient(0f, h.toFloat(), 0f, h * .8f, Color.argb(90 + (40 * sin(clock * 2f)).toInt(), 80, 255, 160), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawRect(0f, h * .8f, w.toFloat(), h.toFloat(), p)

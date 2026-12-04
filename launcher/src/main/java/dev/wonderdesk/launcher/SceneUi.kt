@@ -196,6 +196,22 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
             androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(16.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(12.dp)) {
                 androidx.compose.material3.Text(if (hour < 0) "Time of day: now" else "Time of day: " + Sun.label(hour), color = androidx.compose.ui.graphics.Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                 androidx.compose.material3.Slider(if (hour < 0) java.time.LocalTime.now().let { it.hour + it.minute / 60f } else hour, { hour = it }, valueRange = 0f..24f)
+                // Try each weather and season here; nothing is saved and the real ones come back on Close.
+                var wx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Weather.previewWeather) }
+                var se by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Weather.previewSeason) }
+                androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Weather.previewWeather = null; Weather.previewSeason = null } }
+                @androidx.compose.runtime.Composable fun pill(label: String, on: Boolean, click: () -> Unit) =
+                    androidx.compose.material3.Text(label, androidx.compose.ui.Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .background(if (on) androidx.compose.ui.graphics.Color(0xFF1E7FE8) else androidx.compose.ui.graphics.Color.White.copy(alpha = .14f)).clickable(onClick = click).padding(horizontal = 10.dp, vertical = 5.dp),
+                        color = androidx.compose.ui.graphics.Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
+                Row(androidx.compose.ui.Modifier.scrollRow(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    pill("Real weather", wx == null) { wx = null; Weather.previewWeather = null }
+                    Weather.PRESETS.forEach { id -> pill(id.replaceFirstChar { it.uppercase() }, wx == id) { wx = id; Weather.previewWeather = id } }
+                }
+                Row(androidx.compose.ui.Modifier.scrollRow(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    pill("Today's season", se == null) { se = null; Weather.previewSeason = null }
+                    Weather.Season.values().forEach { s2 -> pill(s2.label, se == s2) { se = s2; Weather.previewSeason = s2 } }
+                }
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.TextButton(onClick = { hour = -1f }) { androidx.compose.material3.Text("Now") }
                     androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
