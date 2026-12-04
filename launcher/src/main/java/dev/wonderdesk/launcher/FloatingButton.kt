@@ -90,7 +90,7 @@ object AssistActions {
             AssistAct("notifications", "Alerts", WonderIcons.Notifications, "System"), AssistAct("quick", "Quick set", WonderIcons.Tune, "System"), AssistAct("lock", "Lock", WonderIcons.Lock, "System"),
             AssistAct("screenshot", "Screenshot", WonderIcons.PhotoLibrary, "System"), AssistAct("power", "Power", WonderIcons.Bolt, "System"), AssistAct("split", "Split", WonderIcons.Dashboard, "System"),
             AssistAct("volup", "Vol up", WonderIcons.VolumeUp, "System"), AssistAct("voldown", "Vol down", WonderIcons.VolumeOff, "System"),
-            AssistAct("rec", "Record", WonderIcons.Videocam, "Recording"), AssistAct("clip", "Clip", WonderIcons.ContentCut, "Recording"),
+            AssistAct("rec", "Record", WonderIcons.Videocam, "Recording"), AssistAct("clip", "Clip", WonderIcons.ContentCut, "Recording"), AssistAct("snap", "Save last seconds", WonderIcons.Save, "Recording"),
             AssistAct("newnote", "New note", WonderIcons.NoteAdd, "Quick"), AssistAct("newevent", "New event", WonderIcons.Event, "Quick"), AssistAct("search", "Search", WonderIcons.Search, "Quick"),
             AssistAct("hide", "Hide", WonderIcons.VisibilityOff, "Quick"), AssistAct("vault", "Passwords", WonderIcons.Key, "Quick"),
             AssistAct("ripplenote", "Ripple note", WonderIcons.NoteAdd, "Ripple"), AssistAct("ripplenotes", "Notepads", WonderIcons.Notes, "Ripple"),
@@ -148,10 +148,11 @@ object AssistActions {
     fun live(c: Context): List<AssistAct> = chosen(c).mapNotNull { id ->
         val a = byId(id) ?: return@mapNotNull null
         // Memories puts its own card (Start clip, Save clip, Stop) at the top while recording, so its tiles would just repeat it.
-        if ((id == "rec" || id == "clip") && AssistState.recording && AssistCards.list.any { it.key == "memories" }) return@mapNotNull null
+        if ((id == "rec" || id == "clip" || id == "snap") && AssistState.recording && AssistCards.list.any { it.key == "memories" }) return@mapNotNull null
         when (id) {
             "rec" -> if (AssistState.recording && !AssistState.clipMode) a.copy(label = "Stop", icon = WonderIcons.Stop) else if (AssistState.recording) a.copy(label = "Clips off", icon = WonderIcons.Stop) else a
             "clip" -> if (!AssistState.recording || !AssistState.clipMode) null else if (AssistState.writing) a.copy(label = "Save clip") else a.copy(label = "Start clip")
+            "snap" -> if (!AssistState.recording || !AssistState.clipMode || AssistState.writing) null else a
             else -> a
         }
     }
@@ -191,6 +192,7 @@ object AssistActions {
                 runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.memories", "dev.wonderdesk.cinema.RecordActivity").putExtra("clip", recClip(s)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
             }
             id == "clip" -> if (AssistState.writing) toCinema(s, RecorderBridge.SAVE_CLIP) else toCinema(s, RecorderBridge.CLIP)
+            id == "snap" -> toCinema(s, RecorderBridge.SNAP)
             id == "newnote" -> if (noteTarget(s) == "ripple") quickRippleNote(s) else openApp(s, "dev.wonderdesk.scribble") { putExtra("new", true) }
             id == "ripplenote" -> quickRippleNote(s)
             id == "ripplenotes" -> openApp(s, "dev.wonderdesk.ripple") { putExtra("open", "notepads") }
@@ -224,6 +226,7 @@ object RecorderBridge {
     const val STATE = "dev.wonderdesk.memories.REC_STATE"
     const val CLIP = "dev.wonderdesk.memories.CTL_CLIP"
     const val SAVE_CLIP = "dev.wonderdesk.memories.CTL_SAVE_CLIP"
+    const val SNAP = "dev.wonderdesk.memories.CTL_SNAP"
     const val STOP = "dev.wonderdesk.memories.CTL_STOP"
 }
 

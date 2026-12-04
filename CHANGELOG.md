@@ -1,5 +1,9 @@
 # Launcher changelog
 
+## v0.12.0
+
+- The floating button has a new Save last seconds action while Memories is in clip mode, which saves what just happened without stopping clip mode
+
 ## v0.11.3
 
 - Fixed the thin bright horizontal lines across the moving background: the strips of light were drawn overlapping by a pixel, so every strip edge showed. They now meet exactly and fade smoothly
