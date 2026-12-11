@@ -6,6 +6,7 @@
 - **Frost when it's cold.** With the real weather on, Aqua's bubbles frost over below about 4 °C: a milky icy skin with feathery crystals, full ice at -6 °C, and they rise more slowly. Without live weather, snow and winter give a light frost. Try it with Freezing in the preview
 - **The water changes mood.** Aqua is not the same stream of bubbles all the time any more: every minute or two it drifts between calm spells with only a few bubbles and busier ones
 - **Bubble bursts.** Every so often (roughly every 10 to 25 minutes) a huge burst of hundreds of small bubbles streams up from the bottom for a few seconds. Bubble burst in the preview shows one on demand
+- Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor
 
 ## v0.13.0
 
