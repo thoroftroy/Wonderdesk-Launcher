@@ -153,6 +153,17 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     private val m = max(w, h).toFloat()
     private val bubbles = List(count) { spawn(true) }
     private val sprite: Bitmap = makeSprite(192)
+    /** How frozen the water is, 0 (warm) to 1 (well below zero): frost creeps over the bubbles and they rise more slowly. */
+    var cold = 0f
+    private val frost: Bitmap by lazy { makeFrost(192) }
+    // The water is not always as busy: every minute or two it drifts between calm spells with a few bubbles and busy ones.
+    private var busy = 1f
+    private var busyTarget = 1f
+    private var nextMood = 40f + rnd.nextFloat() * 60f
+    // Very rarely a huge burst streams up from the bottom: hundreds of small bubbles for a few seconds.
+    private val burst = ArrayList<FloatArray>()   // x, y, r, speed, phase
+    private var burstLeft = 0f
+    private var nextBurst = 600f + rnd.nextFloat() * 900f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val src = Rect(0, 0, sprite.width, sprite.height)
     private val dst = RectF()
@@ -194,18 +205,66 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     fun step(dt: Float) {
         t += dt
         val pi = pops.iterator(); while (pi.hasNext()) { val q = pi.next(); q.age += dt; if (q.age > .6f) pi.remove() }
-        for (b in bubbles) {
-            b.y -= b.speed * dt
-            if (b.y < -b.r * 3) { val n = spawn(false); b.x = n.x; b.y = n.y }
+        nextMood -= dt
+        if (nextMood <= 0f) { busyTarget = floatArrayOf(.15f, .35f, .6f, 1f, 1f)[rnd.nextInt(5)]; nextMood = 50f + rnd.nextFloat() * 70f }
+        busy += (busyTarget - busy) * (dt * .08f).coerceAtMost(1f)
+        val slow = 1f - .45f * cold
+        val active = (bubbles.size * busy).toInt().coerceAtLeast(3)
+        bubbles.forEachIndexed { i, b ->
+            b.y -= b.speed * dt * slow
+            // Bubbles past the current count wait below the screen until the water gets busy again.
+            if (b.y < -b.r * 3) { val n = spawn(false); b.x = n.x; b.y = if (i < active) n.y else h + b.r * 4 + rnd.nextFloat() * h }
+            else if (i >= active && b.y > h + b.r * 2) b.y = h + b.r * 4
         }
+        nextBurst -= dt
+        if (burstRequested || nextBurst <= 0f) { burstRequested = false; burstLeft = 4.5f; nextBurst = 600f + rnd.nextFloat() * 900f }
+        if (burstLeft > 0f) {
+            burstLeft -= dt
+            // Up to about 400 at once, rising from a few spots along the bottom like a vent opening.
+            val vents = 3; val n = (dt * 110f).toInt().coerceAtLeast(1)
+            repeat(n) { if (burst.size < 420) { val v = (rnd.nextInt(vents) + .5f) / vents; burst.add(floatArrayOf(w * (v + (rnd.nextFloat() - .5f) * .35f), h + rnd.nextFloat() * h * .05f, m * (.003f + rnd.nextFloat() * rnd.nextFloat() * .012f), m * (.12f + rnd.nextFloat() * .16f), rnd.nextFloat() * 6.28f)) } }
+        }
+        if (burst.isNotEmpty()) { val it = burst.iterator(); while (it.hasNext()) { val q = it.next(); q[1] -= q[3] * dt * slow; q[0] += sin(t * 3f + q[4]) * m * .02f * dt; if (q[1] < -q[2] * 3) it.remove() } }
+    }
+
+    private fun makeFrost(n: Int): Bitmap {
+        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b); val r = n / 2f
+        // A milky icy skin, thicker at the rim, with feathery crystals growing in from the edge.
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = RadialGradient(r, r, r, intArrayOf(0x58E8F6FF, 0x99E0F2FF.toInt(), 0xEEF4FBFF.toInt()), floatArrayOf(0f, .7f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(r, r, r - 1f, p)
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0xE6FFFFFF.toInt() }
+        val fr = Random(5)
+        repeat(14) {
+            val a = fr.nextFloat() * 6.283f; val len = r * (.25f + fr.nextFloat() * .35f)
+            val x0 = r + cos(a) * (r - 3f); val y0 = r + sin(a) * (r - 3f)
+            val x1 = x0 - cos(a) * len; val y1 = y0 - sin(a) * len
+            line.strokeWidth = n * .012f; c.drawLine(x0, y0, x1, y1, line)
+            // side branches, like frost ferns
+            for (k in 1..3) {
+                val f = k / 4f; val bx = x0 + (x1 - x0) * f; val by = y0 + (y1 - y0) * f; val bl = len * .28f * (1f - f * .5f)
+                line.strokeWidth = n * .007f
+                c.drawLine(bx, by, bx - cos(a + .7f) * bl, by - sin(a + .7f) * bl, line)
+                c.drawLine(bx, by, bx - cos(a - .7f) * bl, by - sin(a - .7f) * bl, line)
+            }
+        }
+        return b
     }
 
     fun draw(c: Canvas) {
+        val frosty = cold > .02f
         for (b in bubbles) {
+            if (b.y > h + b.r * 2) continue
             val x = b.x + sin(t * .6f + b.phase) * b.sway
             dst.set(x - b.r, b.y - b.r, x + b.r, b.y + b.r)
             paint.alpha = b.alpha
             c.drawBitmap(sprite, src, dst, paint)
+            if (frosty) { paint.alpha = (b.alpha * cold * 1.6f).toInt().coerceIn(0, 255); c.drawBitmap(frost, src, dst, paint) }
+        }
+        if (burst.isNotEmpty()) {
+            paint.alpha = 200
+            for (q in burst) { dst.set(q[0] - q[2], q[1] - q[2], q[0] + q[2], q[1] + q[2]); c.drawBitmap(sprite, src, dst, paint) }
         }
         if (pops.isNotEmpty()) {
             val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -216,6 +275,23 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
                 pp.style = Paint.Style.FILL
                 for (d in q.drops) { val dist = q.r * (1f + f * 2.4f * d[1]); pp.color = Color.argb(a, 235, 248, 255); c.drawCircle(q.x + cos(d[0]) * dist, q.y + sin(d[0]) * dist + f * f * q.r, max(1.5f, q.r * .14f * (1f - f)), pp) }
                 pp.style = Paint.Style.STROKE
+            }
+        }
+    }
+
+    companion object {
+        /** Set by the wallpaper preview's "Bubble burst" button: the next frame starts a burst. */
+        @Volatile var burstRequested = false
+
+        /** How cold the water should look: from the real temperature when known, else from snow or winter. */
+        fun coldness(): Float {
+            val c = Weather.conditions()
+            val t = c?.tempC ?: Float.NaN
+            return when {
+                !t.isNaN() -> ((4f - t) / 10f).coerceIn(0f, 1f)          // frost starts near 4 °C, full ice at -6 °C
+                c != null && c.snow > 0f -> .55f + c.snow * .35f
+                Weather.season() == Weather.Season.WINTER -> .3f
+                else -> 0f
             }
         }
     }

@@ -1,5 +1,12 @@
 # Launcher changelog
 
+## v0.14.0
+
+- **Previews clear the home and back buttons.** In Desktop & wallpaper, "Try each weather and season" (and the menu bar preview) put their buttons under the navigation bar, so season and weather could not be picked. They now sit above it
+- **Frost when it's cold.** With the real weather on, Aqua's bubbles frost over below about 4 °C: a milky icy skin with feathery crystals, full ice at -6 °C, and they rise more slowly. Without live weather, snow and winter give a light frost. Try it with Freezing in the preview
+- **The water changes mood.** Aqua is not the same stream of bubbles all the time any more: every minute or two it drifts between calm spells with only a few bubbles and busier ones
+- **Bubble bursts.** Every so often (roughly every 10 to 25 minutes) a huge burst of hundreds of small bubbles streams up from the bottom for a few seconds. Bubble burst in the preview shows one on demand
+
 ## v0.13.0
 
 - **Seasons and the real weather in the animated wallpapers.** Spring petals, autumn leaves and a cooler winter light follow the date and your half of the world. Turn on Show the real weather (Desktop and wallpaper, Weather and seasons) and clouds dim the sky, rain falls (or rings spread on the water above you in Aqua), snow drifts, fog rolls in and storms flash. It updates at most every 30 minutes, only while the wallpaper is showing, by sending your position rounded to about 10 km to Open-Meteo; it is off until you turn it on, and an old report is never shown as current

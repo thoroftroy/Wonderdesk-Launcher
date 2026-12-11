@@ -899,15 +899,15 @@ private fun BarControls(s: Settings, set: (Settings) -> Unit) {
 private fun BarPreview(s: Settings, set: (Settings) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val bg = remember { runCatching { SceneRunner.still(SceneConfig.resolve(context, "theme"), 270, 600).asImageBitmap() }.getOrNull() }
-    val bottomClear = bottomBarClearance()
+    val guard = rememberNavGuard()
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().measureNav(guard).background(Color.Black)) {
             bg?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
             Column(Modifier.fillMaxSize()) {
                 MenuBar(onApps = {}, onSearch = {}, onSettings = {}, onWidgets = {}, onWallpaper = {}, showHole = true)
                 // (the hole is drawn by the bar itself)
                 Spacer(Modifier.weight(1f))
-                Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(wonderPalette().window.copy(alpha = .96f)).padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + bottomClear)) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(wonderPalette().window.copy(alpha = .96f)).padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + guard.clearDp())) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Text("Menu bar", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); TextButton(onClick = onClose) { Text("Done") } }
                     Column(Modifier.verticalScroll(rememberScrollState())) { BarControls(s, set) }
                 }

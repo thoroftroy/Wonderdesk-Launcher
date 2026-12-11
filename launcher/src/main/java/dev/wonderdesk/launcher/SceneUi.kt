@@ -20,6 +20,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -172,11 +174,10 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
     val cfg = androidx.compose.runtime.remember(base, hour) { base.copy(fixedHour = hour) }
     // The drawing loop below starts once, so it reads the hour through this, or moving the slider would only change the label.
     val liveCfg by androidx.compose.runtime.rememberUpdatedState(cfg)
-    // A dialog window does not always get the navigation bar's size, so the controls slid under the home and back buttons and
-    // could not be tapped. Measure it here, in the app's own window, and keep at least a button's height clear.
-    val bottomClear = bottomBarClearance()
+    // The dialog's window can reach under the home and back buttons, which made the controls untappable: measure how far.
+    val guard = rememberNavGuard()
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().measureNav(guard).background(androidx.compose.ui.graphics.Color.Black)) {
             androidx.compose.foundation.layout.BoxWithConstraints(androidx.compose.ui.Modifier.fillMaxSize()) {
                 val ratio = (constraints.maxWidth.toFloat() / constraints.maxHeight.coerceAtLeast(1)).coerceIn(.3f, 3f)
                 val h = 900; val w = (h * ratio).toInt().coerceAtLeast(200)
@@ -196,7 +197,7 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
                     detectTapGestures { o -> runner.tap(o.x / size.width * w, o.y / size.height * h, liveCfg) }
                 }) { frame; drawImage(bmp.asImageBitmap(), dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()), filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium) }
             }
-            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomClear).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(12.dp)) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + guard.clearDp()).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(12.dp)) {
                 androidx.compose.material3.Text(if (hour < 0) "Time of day: now" else "Time of day: " + Sun.label(hour), color = androidx.compose.ui.graphics.Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                 androidx.compose.material3.Slider(if (hour < 0) java.time.LocalTime.now().let { it.hour + it.minute / 60f } else hour, { hour = it }, valueRange = 0f..24f)
                 // Try each weather and season here; nothing is saved and the real ones come back on Close.
@@ -215,6 +216,10 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
                     pill("Today's season", se == null) { se = null; Weather.previewSeason = null }
                     Weather.Season.values().forEach { s2 -> pill(s2.label, se == s2) { se = s2; Weather.previewSeason = s2 } }
                 }
+                Row(androidx.compose.ui.Modifier.scrollRow(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    pill("Freezing", wx == "freezing") { wx = "freezing"; Weather.previewWeather = "freezing" }
+                    pill("Bubble burst", false) { BubbleField.burstRequested = true }
+                }
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.TextButton(onClick = { hour = -1f }) { androidx.compose.material3.Text("Now") }
                     androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
@@ -225,15 +230,32 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
     }
 }
 
-
 /**
- * How much room the navigation bar (home and back buttons, or the gesture bar) takes at the bottom, read in the app's window.
- * Full screen dialogs need this: their own window often reports zero, which put their buttons under the bar.
+ * Keeps a full screen dialog's controls clear of the navigation bar. A dialog has its own window, and on some phones that
+ * window reaches under the home and back buttons whatever it is told, so this compares where the dialog really ends on the
+ * screen with where the bar begins (read from the app's own window) and gives the difference as padding.
  */
+class NavGuard(val appView: android.view.View, val navPx: Int) {
+    var overlapPx by mutableIntStateOf(0)
+    @Composable fun clearDp(): androidx.compose.ui.unit.Dp = with(androidx.compose.ui.platform.LocalDensity.current) { overlapPx.toDp() }
+}
+
 @Composable
-fun bottomBarClearance(): androidx.compose.ui.unit.Dp {
-    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val gestures = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
-    val tappable = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
-    return maxOf(nav, gestures, tappable, 24.dp)
+fun rememberNavGuard(): NavGuard {
+    val v = androidx.compose.ui.platform.LocalView.current
+    val nav = androidx.core.view.ViewCompat.getRootWindowInsets(v)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+    return remember(v, nav) { NavGuard(v, nav) }
+}
+
+/** Put on the dialog's full size root, inside the dialog. */
+@Composable
+fun androidx.compose.ui.Modifier.measureNav(g: NavGuard): androidx.compose.ui.Modifier {
+    val dialogView = androidx.compose.ui.platform.LocalView.current
+    return this.then(androidx.compose.ui.Modifier.onGloballyPositioned { c ->
+        val d = IntArray(2); dialogView.getLocationOnScreen(d)
+        val root = g.appView.rootView; val a = IntArray(2); root.getLocationOnScreen(a)
+        val barTop = a[1] + root.height - g.navPx
+        val bottom = d[1] + c.positionInWindow().y.toInt() + c.size.height
+        g.overlapPx = (bottom - barTop).coerceAtLeast(0)
+    })
 }

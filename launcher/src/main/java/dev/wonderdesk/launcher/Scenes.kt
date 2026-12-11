@@ -236,6 +236,7 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
     override fun step(dt: Float, env: Env, cfg: SceneConfig) {
         super.step(dt, env, cfg)
         lastHour = env.hour
+        field.cold += (BubbleField.coldness() - field.cold) * (dt * .5f).coerceAtMost(1f)
         field.step(dt)
         scheduleEvents(dt, cfg, false) { val left = rnd.nextBoolean(); val f = Fish(if (left) -m * .1f else w + m * .1f, h * (.3f + rnd.nextFloat() * .4f), m * (.012f + rnd.nextFloat() * .01f), if (left) 1 else -1); fish.add(f); fishDir[f] = f.dir }
         val it = fish.iterator()

@@ -150,6 +150,7 @@ object Weather {
         "rain" -> fromCode(63, 1f, 6f, Float.NaN)
         "snow" -> fromCode(73, 1f, 3f, Float.NaN)
         "storm" -> fromCode(95, 1f, 12f, Float.NaN)
+        "freezing" -> fromCode(0, .1f, 1f, -8f)
         else -> fromCode(0, 0f, 2f, Float.NaN)
     }
 
