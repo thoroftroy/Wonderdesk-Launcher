@@ -172,6 +172,9 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
     val cfg = androidx.compose.runtime.remember(base, hour) { base.copy(fixedHour = hour) }
     // The drawing loop below starts once, so it reads the hour through this, or moving the slider would only change the label.
     val liveCfg by androidx.compose.runtime.rememberUpdatedState(cfg)
+    // A dialog window does not always get the navigation bar's size, so the controls slid under the home and back buttons and
+    // could not be tapped. Measure it here, in the app's own window, and keep at least a button's height clear.
+    val bottomClear = bottomBarClearance()
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
             androidx.compose.foundation.layout.BoxWithConstraints(androidx.compose.ui.Modifier.fillMaxSize()) {
@@ -193,7 +196,7 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
                     detectTapGestures { o -> runner.tap(o.x / size.width * w, o.y / size.height * h, liveCfg) }
                 }) { frame; drawImage(bmp.asImageBitmap(), dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()), filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium) }
             }
-            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(16.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(12.dp)) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomClear).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(12.dp)) {
                 androidx.compose.material3.Text(if (hour < 0) "Time of day: now" else "Time of day: " + Sun.label(hour), color = androidx.compose.ui.graphics.Color.White, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                 androidx.compose.material3.Slider(if (hour < 0) java.time.LocalTime.now().let { it.hour + it.minute / 60f } else hour, { hour = it }, valueRange = 0f..24f)
                 // Try each weather and season here; nothing is saved and the real ones come back on Close.
@@ -220,4 +223,17 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
             }
         }
     }
+}
+
+
+/**
+ * How much room the navigation bar (home and back buttons, or the gesture bar) takes at the bottom, read in the app's window.
+ * Full screen dialogs need this: their own window often reports zero, which put their buttons under the bar.
+ */
+@Composable
+fun bottomBarClearance(): androidx.compose.ui.unit.Dp {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gestures = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
+    val tappable = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    return maxOf(nav, gestures, tappable, 24.dp)
 }
