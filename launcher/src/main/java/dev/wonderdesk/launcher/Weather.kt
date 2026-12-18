@@ -161,8 +161,9 @@ object Weather {
 }
 
 /**
- * Draws the weather and season over a scene. Aqua looks up through water, so rain shows as rings spreading on the surface above;
- * Bliss gets falling rain or snow. Space (Super) has no weather. Fewer particles in Battery Saver.
+ * Draws the weather and season over a scene. Aqua is under water, so nothing falls through it: rain shows as rings spreading on the
+ * surface above, and in snow or frost the surface freezes over (the bubbles ice up too, see BubbleField). Bliss gets falling rain,
+ * snow, leaves and petals. Space (Super) has no weather. Fewer particles in Battery Saver.
  */
 class WeatherLayer(private val w: Int, private val h: Int) {
     private val rnd = Random(17)
@@ -172,6 +173,27 @@ class WeatherLayer(private val w: Int, private val h: Int) {
     private val leaves = ArrayList<P>()
     private val rings = ArrayList<P>()
     private var flash = 0f
+    private var iceLevel = BubbleField.coldness()
+    /** The underside of the ice: an uneven lower edge and a few cracks, the same every frame so it never shimmers. */
+    private val iceEdge = FloatArray(25) { .55f + rnd.nextFloat() * .45f }
+    private val iceCracks = List(7) { floatArrayOf(rnd.nextFloat(), rnd.nextFloat() * .5f, (rnd.nextFloat() - .5f) * .12f, .3f + rnd.nextFloat() * .5f, (rnd.nextFloat() - .5f) * .1f) }
+    private val icePath = android.graphics.Path()
+
+    private fun drawIce(cv: Canvas, level: Float, bright: Float) {
+        val deep = h * .075f * level
+        icePath.rewind(); icePath.moveTo(0f, 0f)
+        for (i in iceEdge.indices) icePath.lineTo(w * i / (iceEdge.size - 1f), deep * iceEdge[i])
+        icePath.lineTo(w.toFloat(), 0f); icePath.close()
+        paint.color = Color.WHITE
+        paint.shader = LinearGradient(0f, 0f, 0f, deep, Color.argb((190 * bright).toInt(), 236, 247, 255), Color.argb((70 * bright).toInt(), 200, 230, 250), Shader.TileMode.CLAMP)
+        cv.drawPath(icePath, paint); paint.shader = null
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.6f; paint.strokeCap = Paint.Cap.ROUND; paint.color = Color.argb((150 * bright).toInt(), 255, 255, 255)
+        for (k in iceCracks) {
+            val x = k[0] * w; val y = k[1] * deep; val mx = x + k[2] * w; val my = y + k[3] * deep * .4f
+            cv.drawLine(x, y, mx, my, paint); cv.drawLine(mx, my, mx + k[4] * w, y + k[3] * deep * .8f, paint)
+        }
+        paint.style = Paint.Style.FILL
+    }
     private var nextFlash = 10f
     private var t = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -195,12 +217,12 @@ class WeatherLayer(private val w: Int, private val h: Int) {
         }
         rings.forEach { it.r += w * .06f * dt; it.a -= dt * .9f }; rings.removeAll { it.a <= 0f }
         // snow
-        val wantFlakes = ((c?.snow ?: 0f) * 140 * scale).toInt()
+        val wantFlakes = if (aqua) 0 else ((c?.snow ?: 0f) * 140 * scale).toInt()
         while (flakes.size < wantFlakes) flakes += P(rnd.nextFloat() * w, rnd.nextFloat() * h, h * (.05f + rnd.nextFloat() * .06f), 1.5f + rnd.nextFloat() * 3.5f, rnd.nextFloat() * 6.28f)
         while (flakes.size > wantFlakes) flakes.removeAt(flakes.lastIndex)
         for (f in flakes) { f.y += f.v * dt; f.a += dt; f.x += (sin(f.a) * 12f + wind * 60f) * dt; if (f.y > h) { f.y = -5f; f.x = rnd.nextFloat() * w }; if (f.x > w) f.x -= w; if (f.x < 0) f.x += w }
         // spring petals and autumn leaves, only a few, and not while it pours
-        val wantLeaves = if ((season == Weather.Season.AUTUMN || season == Weather.Season.SPRING) && (c?.rain ?: 0f) < .5f && (c?.snow ?: 0f) < .3f) (9 * scale).toInt().coerceAtLeast(3) else 0
+        val wantLeaves = if (!aqua && (season == Weather.Season.AUTUMN || season == Weather.Season.SPRING) && (c?.rain ?: 0f) < .5f && (c?.snow ?: 0f) < .3f) (9 * scale).toInt().coerceAtLeast(3) else 0
         while (leaves.size < wantLeaves) leaves += P(rnd.nextFloat() * w, -rnd.nextFloat() * h, h * (.04f + rnd.nextFloat() * .04f), 6f + rnd.nextFloat() * 8f, rnd.nextFloat() * 6.28f)
         while (leaves.size > wantLeaves) leaves.removeAt(leaves.lastIndex)
         for (l in leaves) { l.y += l.v * dt; l.a += dt * 1.4f; l.x += (sin(l.a * .7f) * 30f + wind * 80f + 8f) * dt; if (l.y > h + 20) { l.y = -20f; l.x = rnd.nextFloat() * w } }
@@ -247,6 +269,11 @@ class WeatherLayer(private val w: Int, private val h: Int) {
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.5f
             for (r in rings) { paint.color = Color.argb((r.a * 120 * bright).toInt(), 230, 245, 255); cv.drawOval(r.x - r.r, r.y - r.r * .35f, r.x + r.r, r.y + r.r * .35f, paint) }
             paint.style = Paint.Style.FILL
+        }
+        // ice on the surface above (Aqua)
+        if (base == "aqua") {
+            iceLevel += (BubbleField.coldness() - iceLevel) * .02f
+            if (iceLevel > .05f) drawIce(cv, iceLevel, bright)
         }
         // snow
         for (f in flakes) { paint.color = Color.argb((220 * bright).toInt(), 250, 252, 255); cv.drawCircle(f.x, f.y, f.r, paint) }

@@ -1,5 +1,10 @@
 # Launcher changelog
 
+## v0.14.1
+
+- **No more snow falling through the water.** Aqua is under water, so snowflakes, leaves and petals no longer drift through it. In snow or frost the surface above freezes over instead, thicker the colder it is, and the bubbles still ice up
+- **Frozen bubbles break like ice.** Popping one cracks it into shards that spin outward, slow down and sink with glints of frost. Bubbles that aren't frozen still pop as before
+
 ## v0.14.0
 
 - **Previews clear the home and back buttons.** In Desktop & wallpaper, "Try each weather and season" (and the menu bar preview) put their buttons under the navigation bar, so season and weather could not be picked. They now sit above it

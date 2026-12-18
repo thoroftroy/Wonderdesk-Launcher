@@ -168,7 +168,11 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     private val src = Rect(0, 0, sprite.width, sprite.height)
     private val dst = RectF()
     private var t = 0f
-    private class Pop(val x: Float, val y: Float, val r: Float) { var age = 0f; val drops = List(7) { floatArrayOf((it * 51.4f + 20f) * 0.01745f, .6f + (it % 3) * .25f) } }
+    private class Pop(val x: Float, val y: Float, val r: Float, val ice: Boolean) { var age = 0f; val life = if (ice) 1.1f else .6f; val drops = List(7) { floatArrayOf((it * 51.4f + 20f) * 0.01745f, .6f + (it % 3) * .25f) }
+        /** Broken ice: angle, speed, size, spin, sharpness of each shard. */
+        val shards = if (!ice) emptyList() else List(13) { i -> floatArrayOf(i * .483f + (i * 37 % 10) * .03f, .7f + (i * 53 % 10) * .11f, .16f + (i * 29 % 10) * .022f, (if (i % 2 == 0) 1 else -1) * (120f + i * 31f), .35f + (i * 17 % 10) * .05f) }
+    }
+    private val shard = android.graphics.Path()
     private val pops = ArrayList<Pop>()
 
     /** A tap: if it lands on a bubble, the bubble bursts into a ring and little drops, and a new one rises later. */
@@ -177,7 +181,7 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
         var best: B? = null; var bd = Float.MAX_VALUE
         for (b in bubbles) { val x = b.x + sin(t * .6f + b.phase) * b.sway; val d = (x - px) * (x - px) + (b.y - py) * (b.y - py); val reach = b.r + m0 * .03f; if (d < reach * reach && d < bd) { bd = d; best = b } }
         val b = best ?: return false
-        pops.add(Pop(b.x + sin(t * .6f + b.phase) * b.sway, b.y, b.r))
+        pops.add(Pop(b.x + sin(t * .6f + b.phase) * b.sway, b.y, b.r, ice = cold > .2f))
         val n = spawn(false); b.x = n.x; b.y = n.y + h * .3f
         return true
     }
@@ -204,7 +208,7 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
 
     fun step(dt: Float) {
         t += dt
-        val pi = pops.iterator(); while (pi.hasNext()) { val q = pi.next(); q.age += dt; if (q.age > .6f) pi.remove() }
+        val pi = pops.iterator(); while (pi.hasNext()) { val q = pi.next(); q.age += dt; if (q.age > q.life) pi.remove() }
         nextMood -= dt
         if (nextMood <= 0f) { busyTarget = floatArrayOf(.15f, .35f, .6f, 1f, 1f)[rnd.nextInt(5)]; nextMood = 50f + rnd.nextFloat() * 70f }
         busy += (busyTarget - busy) * (dt * .08f).coerceAtMost(1f)
@@ -269,6 +273,7 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
         if (pops.isNotEmpty()) {
             val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
             for (q in pops) {
+                if (q.ice) { drawShatter(c, q, pp); continue }
                 val f = q.age / .6f; val a = ((1f - f) * 230).toInt()
                 pp.strokeWidth = max(2f, q.r * .12f * (1f - f)); pp.color = Color.argb(a, 235, 248, 255)
                 c.drawCircle(q.x, q.y, q.r * (1f + f * 1.1f), pp)
@@ -277,6 +282,28 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
                 pp.style = Paint.Style.STROKE
             }
         }
+    }
+
+    /** A frozen bubble breaks like thin ice: a white crack, then shards that spin outward, slow down in the water and sink, with glints of frost. */
+    private fun drawShatter(c: Canvas, q: Pop, pp: Paint) {
+        val f = q.age / q.life; val out = 1f - (1f - f) * (1f - f) * (1f - f)
+        val a = ((1f - f * f) * 240).toInt().coerceIn(0, 255)
+        if (f < .14f) { pp.style = Paint.Style.STROKE; pp.strokeWidth = max(1.5f, q.r * .05f); pp.color = Color.argb(230, 255, 255, 255)
+            for (k in 0 until 6) { val an = k * 1.047f + .3f; c.drawLine(q.x, q.y, q.x + cos(an) * q.r, q.y + sin(an) * q.r, pp) } }
+        for ((i, s) in q.shards.withIndex()) {
+            val d = q.r * (.45f + out * 2.1f * s[1]); val x = q.x + cos(s[0]) * d; val y = q.y + sin(s[0]) * d + f * f * q.r * 2.2f
+            val len = q.r * s[2] * 1.7f * (1f - f * .35f); val wide = len * s[4]
+            c.save(); c.translate(x, y); c.rotate(s[3] * q.age + i * 40f)
+            shard.rewind(); shard.moveTo(-len, 0f); shard.lineTo(-len * .1f, -wide); shard.lineTo(len, -wide * .2f); shard.lineTo(len * .25f, wide); shard.close()
+            pp.style = Paint.Style.FILL; pp.color = Color.argb(a * 3 / 4, 214, 238, 252); c.drawPath(shard, pp)
+            pp.style = Paint.Style.STROKE; pp.strokeWidth = max(1f, q.r * .025f); pp.color = Color.argb(a, 255, 255, 255); c.drawPath(shard, pp)
+            c.restore()
+            if (i % 2 == 0) { // a glint that twinkles as it drifts
+                val g = q.r * .09f * (1f - f) * (.5f + .5f * sin(q.age * 22f + i)); val gx = q.x + cos(s[0] + .5f) * d * 1.25f; val gy = q.y + sin(s[0] + .5f) * d * 1.25f
+                pp.strokeWidth = max(1f, g * .35f); c.drawLine(gx - g, gy, gx + g, gy, pp); c.drawLine(gx, gy - g, gx, gy + g, pp)
+            }
+        }
+        pp.style = Paint.Style.STROKE
     }
 
     companion object {
