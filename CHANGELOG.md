@@ -1,5 +1,15 @@
 # Launcher changelog
 
+## v0.15.0
+
+- **Fixed: the floating button stuck on "recording".** Android silently dropped the button's Stop, Clip and Wake commands because of a permission mix-up. They arrive now, and the button asks Memories what it is really doing each time it opens, also when Android closed Memories in the middle of a recording
+- **The floating button's panel is a control panel now.** Memories: record, clip mode, save the last seconds, start and save a clip, stop, with the running time. Ripple: each computer's state with its buttons, files and notepads. Pressing a control shows what happens there instead of closing the panel
+- **The Safe folder is on the panel too** (Wayfinder 0.10.0): locked or unlocked, which apps can open files from it, and buttons to unlock, lock and open it
+- It no longer repeats notifications (there is a switch if you want them), and the dot on the button only means recording
+- The panel is dark in the colours of your look, with slow bubbles rising behind it
+- **Rain and snow in the wallpaper, redone.** In Aqua the water's surface comes into view at the top: rain falls on it, makes waves and pulls small bubbles down. In snow the surface freezes, with icicles underneath and snow piling up on top. Rain, snow and storms each have their own colours. In Bliss rain splashes in the grass and snow slowly covers the ground
+- **Frozen bubbles look frozen**: jagged balls of blue ice with a crystal inside, tumbling slowly
+
 ## v0.14.1
 
 - **No more snow falling through the water.** Aqua is under water, so snowflakes, leaves and petals no longer drift through it. In snow or frost the surface above freezes over instead, thicker the colder it is, and the bubbles still ice up

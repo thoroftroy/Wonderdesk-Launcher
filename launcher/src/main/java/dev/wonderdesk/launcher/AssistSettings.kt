@@ -94,7 +94,12 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
             SwitchRow("Hide while recording", hideRec, { hideRec = it; AssistActions.set(context, "hideRec2", it) }, subtitle = "Off: the button stays on screen and usable while recording, so you can start and save clips, but it will be in the video. On: it draws nothing while recording (a tap in the same spot still opens the menu)", icon = WonderIcons.Videocam, tint = Color(0xFFE5483C), help = "Off keeps the button visible while you record, so you can still tap it. Turn on to hide it during recordings.")
             PanelDivider()
             var cards by remember { mutableStateOf(AssistCards.enabled(context)) }
-            SwitchRow("Show app controls", cards, { cards = it; AssistCards.setEnabled(context, it); if (!it) AssistCards.list.clear() }, subtitle = "Apps that have a control notification (Bliss Player's playback, Wayfinder's sharing and file jobs, Ripple's connection, Cinema's recording) also put it at the top of this menu. Their notifications stay as they are, so nothing changes for anyone not using the button. Choose per app in Control Room", icon = WonderIcons.Notifications, tint = Color(0xFFE5483C))
+            SwitchRow("Show app controls", cards, { cards = it; AssistCards.setEnabled(context, it); if (!it) AssistCards.list.clear() }, subtitle = "The recorder in Memories, your computers in Ripple, and whatever else is running (music, a transfer), at the top of the panel", icon = WonderIcons.Notifications, tint = Color(0xFFE5483C))
+            if (cards) {
+                PanelDivider()
+                var news by remember { mutableStateOf(AssistCards.news(context)) }
+                SwitchRow("Also show news", news, { news = it; AssistCards.setNews(context, it) }, subtitle = "Alerts and finished jobs. Off: those are only notifications, so nothing is shown twice", icon = WonderIcons.Info, tint = Color(0xFF6B7A90))
+            }
             PanelDivider()
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("On the button itself", style = MaterialTheme.typography.titleSmall)
@@ -102,10 +107,10 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
             }
             PanelDivider()
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Shortcuts in its menu (${chosen.size})", style = MaterialTheme.typography.titleSmall)
+                Text("Shortcuts in its panel", style = MaterialTheme.typography.titleSmall)
                 Text("Restore the default shortcuts", Modifier.clip(RoundedCornerShape(16.dp)).background(p.accent.copy(alpha = .14f)).clickable { AssistActions.resetChosen(context); chosen = AssistActions.chosen(context) }.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge, color = p.accent)
-                Text("Pick what the menu holds. Recording shortcuts change with what the recorder is doing: Record becomes Stop, Clip appears in clip mode.", style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
-                listOf("System", "Recording", "Quick", "Ripple", "Apps").forEach { group ->
+                Text("Pick what is under the controls. Recording and Ripple have their own place at the top.", style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
+                listOf("System", "Quick", "Apps").forEach { group ->
                     Text(group, style = MaterialTheme.typography.labelLarge, color = p.accent)
                     Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AssistActions.CATALOG.filter { it.group == group }.forEach { a -> Chip(a.label, a.id in chosen, { chosen = if (a.id in chosen) chosen - a.id else chosen + a.id; AssistActions.setChosen(context, chosen) }) }

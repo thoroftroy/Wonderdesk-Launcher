@@ -32,6 +32,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +73,38 @@ object AssistState {
     var recording by mutableStateOf(false)
     var clipMode by mutableStateOf(false)
     var writing by mutableStateOf(false)
+    var saving by mutableStateOf(false)
+    var since by mutableLongStateOf(0L)
+    var seconds by mutableIntStateOf(15)
+    var savedAt by mutableLongStateOf(0L)
+    /** Memories was asked and didn't answer. */
+    var stuck by mutableStateOf(false)
+    @Volatile var heardAt = 0L
+
+    /**
+     * Asks Memories what it is doing. What the button believed used to be only what it was last told, so when Android closed Memories in
+     * the middle of a recording it went on saying "recording" for ever, with a Stop that did nothing and no way to start again.
+     * No answer within a few seconds means there is no recorder running.
+     */
+    fun ask(c: Context) {
+        val at = System.currentTimeMillis()
+        runCatching { c.sendBroadcast(Intent(RecorderBridge.ASK).setPackage("dev.wonderdesk.memories").addFlags(Intent.FLAG_RECEIVER_FOREGROUND)) }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (heardAt < at) { recording = false; writing = false; saving = false } }, 4000)
+    }
     /** The button is hidden until you bring it back (menu, tile or shortcut). */
     var hidden by mutableStateOf(false)
+}
+
+/** Wayfinder's Safe folder, as Wayfinder last told us. Nothing is shown until it has (an older Wayfinder never does). */
+object SafeState {
+    var known by mutableStateOf(false)
+    var setUp by mutableStateOf(false)
+    var unlocked by mutableStateOf(false)
+    var files by mutableIntStateOf(0)
+    var apps by mutableStateOf<List<String>>(emptyList())
+    const val STATE = "dev.wonderdesk.wayfinder.SAFE_STATE"
+    fun ask(c: Context, lock: Boolean = false) { runCatching { c.sendBroadcast(Intent(if (lock) "dev.wonderdesk.wayfinder.SAFE_LOCK" else "dev.wonderdesk.wayfinder.SAFE_ASK").setPackage("dev.wonderdesk.wayfinder").addFlags(Intent.FLAG_RECEIVER_FOREGROUND)) } }
+    fun heard(i: Intent) { setUp = i.getBooleanExtra("setUp", false); unlocked = i.getBooleanExtra("unlocked", false); files = i.getIntExtra("files", 0); apps = i.getStringArrayExtra("apps").orEmpty().toList(); known = true }
 }
 
 /** What a shortcut in the floating button's menu is. [pkg] set means it opens that app and shows the app's own art. */
@@ -98,7 +131,7 @@ object AssistActions {
         ) + APPS.map { (n, p) -> AssistAct("app:$p", n, null, "Apps", p) }
     }
     fun byId(id: String) = CATALOG.firstOrNull { it.id == id }
-    val DEFAULT = listOf("rec", "clip", "screenshot", "newnote", "search", "vault", "app:dev.wonderdesk.beacon", "notifications", "lock", "hide")
+    val DEFAULT = listOf("screenshot", "newnote", "search", "vault", "app:dev.wonderdesk.beacon", "notifications", "lock", "hide")
     /** What a tap, double tap or long press on the button itself can do. */
     val GESTURES = listOf("menu" to "Open the menu", "hide" to "Hide the button", "home" to "Home", "back" to "Back", "recents" to "Recents", "screenshot" to "Screenshot", "rec" to "Record or stop", "lock" to "Lock", "none" to "Nothing")
     val ACCENTS = listOf("look" to "Match my look", "blue" to "Blue", "green" to "Green", "purple" to "Purple", "orange" to "Orange", "red" to "Red", "graphite" to "Graphite")
@@ -147,14 +180,10 @@ object AssistActions {
     /** Which shortcuts to show right now: the recording ones change with what the recorder is doing. */
     fun live(c: Context): List<AssistAct> = chosen(c).mapNotNull { id ->
         val a = byId(id) ?: return@mapNotNull null
-        // Memories puts its own card (Start clip, Save clip, Stop) at the top while recording, so its tiles would just repeat it.
-        if ((id == "rec" || id == "clip" || id == "snap") && AssistState.recording && AssistCards.list.any { it.key == "memories" }) return@mapNotNull null
-        when (id) {
-            "rec" -> if (AssistState.recording && !AssistState.clipMode) a.copy(label = "Stop", icon = WonderIcons.Stop) else if (AssistState.recording) a.copy(label = "Clips off", icon = WonderIcons.Stop) else a
-            "clip" -> if (!AssistState.recording || !AssistState.clipMode) null else if (AssistState.writing) a.copy(label = "Save clip") else a.copy(label = "Start clip")
-            "snap" -> if (!AssistState.recording || !AssistState.clipMode || AssistState.writing) null else a
-            else -> a
-        }
+        // The recorder's and Ripple's controls are at the top of the panel already.
+        if (a.group == "Recording" || a.group == "Ripple") null
+        // An app you don't have would be an empty circle that does nothing.
+        else if (a.pkg != null && runCatching { c.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.pkg, android.os.Process.myUserHandle()).isEmpty() }.getOrDefault(false)) null else a
     }
 
     /** One tap makes a new note in a Ripple notepad (kept in sync with your computer) and opens it in Scribble. */
@@ -162,7 +191,8 @@ object AssistActions {
         runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.ripple", "dev.wonderdesk.ripple.QuickNoteActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
     }
 
-    private fun toCinema(s: AccessibilityService, action: String) { s.sendBroadcast(Intent(action).setPackage("dev.wonderdesk.memories"), "dev.wonderdesk.memories.CONTROL") }
+    /** No receiver permission here: that asks whether Memories holds its own permission, which it did not, and Android dropped every command. */
+    private fun toCinema(s: AccessibilityService, action: String) { s.sendBroadcast(Intent(action).setPackage("dev.wonderdesk.memories")) }
 
     private fun openApp(s: Context, pkg: String, extra: Intent.() -> Unit = {}) {
         val la = s.getSystemService(android.content.pm.LauncherApps::class.java)
@@ -186,18 +216,23 @@ object AssistActions {
             id == "split" -> global(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             id == "volup" -> s.getSystemService(android.media.AudioManager::class.java).adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
             id == "voldown" -> s.getSystemService(android.media.AudioManager::class.java).adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
-            id == "rec" -> if (AssistState.recording) toCinema(s, RecorderBridge.STOP) else {
+            id == "recstop" -> { toCinema(s, RecorderBridge.STOP); AssistState.ask(s) }
+            id == "rec" && AssistState.recording -> { toCinema(s, RecorderBridge.STOP); AssistState.ask(s) }
+            id == "rec" || id == "recfull" || id == "recclip" -> {
                 // No prompts: the accessibility service presses Start on Android's screen-capture permission for the next few seconds.
                 AutoConfirm.arm()
-                runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.memories", "dev.wonderdesk.cinema.RecordActivity").putExtra("clip", recClip(s)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+                runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.memories", "dev.wonderdesk.cinema.RecordActivity").putExtra("clip", if (id == "recfull") false else if (id == "recclip") true else recClip(s)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
             }
             id == "clip" -> if (AssistState.writing) toCinema(s, RecorderBridge.SAVE_CLIP) else toCinema(s, RecorderBridge.CLIP)
             id == "snap" -> toCinema(s, RecorderBridge.SNAP)
             id == "newnote" -> if (noteTarget(s) == "ripple") quickRippleNote(s) else openApp(s, "dev.wonderdesk.scribble") { putExtra("new", true) }
+            id == "safelock" -> SafeState.ask(s, lock = true)
+            id == "safeunlock" -> runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.wayfinder", "dev.wonderdesk.wayfinder.SafeUnlockActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+            id == "safeopen" -> openApp(s, "dev.wonderdesk.wayfinder") { putExtra("tab", "safe") }
             id == "ripplenote" -> quickRippleNote(s)
             id == "ripplenotes" -> openApp(s, "dev.wonderdesk.ripple") { putExtra("open", "notepads") }
             id == "ripplefiles" -> openApp(s, "dev.wonderdesk.ripple") { putExtra("open", "files") }
-            id == "ripplewake" -> runCatching { s.sendBroadcast(Intent("dev.wonderdesk.ripple.CMD_WAKE").setPackage("dev.wonderdesk.ripple"), "dev.wonderdesk.ripple.QUICK") }
+            id == "ripplewake" -> runCatching { s.sendBroadcast(Intent("dev.wonderdesk.ripple.CMD_WAKE").setPackage("dev.wonderdesk.ripple")) }
             id == "newevent" -> openApp(s, "dev.wonderdesk.chronicle") { putExtra("new", true) }
             id == "search" -> openApp(s, "dev.wonderdesk.beacon") { putExtra("search", true) }
             id == "hide" -> { AssistState.hidden = true; LockService.instance?.refreshButton() }
@@ -228,6 +263,7 @@ object RecorderBridge {
     const val SAVE_CLIP = "dev.wonderdesk.memories.CTL_SAVE_CLIP"
     const val SNAP = "dev.wonderdesk.memories.CTL_SNAP"
     const val STOP = "dev.wonderdesk.memories.CTL_STOP"
+    const val ASK = "dev.wonderdesk.memories.CTL_ASK"
 }
 
 /** Lifecycle plumbing so Compose can live in a window the accessibility service owns. */
@@ -279,7 +315,7 @@ class FloatingButton(private val s: AccessibilityService) {
         buttonParams = p
         val v = compose { ButtonBody(p) }
         runCatching { wm.addView(v, p) }.onSuccess { buttonView = v }
-        addPanel()
+        addPanel(); AssistState.ask(s); SafeState.ask(s)
         // Ripple's cards (computer on or asleep, terminals) are posted by Ripple; ask for them now.
         runCatching { s.sendBroadcast(Intent("dev.wonderdesk.assist.REFRESH").setPackage("dev.wonderdesk.ripple")) }
     }
@@ -288,9 +324,11 @@ class FloatingButton(private val s: AccessibilityService) {
     private fun listenToRecorder() {
         if (receiver != null) return
         receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { AssistState.recording = i.getBooleanExtra("running", false); AssistState.clipMode = i.getBooleanExtra("clip", false); AssistState.writing = i.getBooleanExtra("writing", false) }
+            override fun onReceive(c: Context, i: Intent) { if (i.action == SafeState.STATE) { SafeState.heard(i); return }; AssistState.recording = i.getBooleanExtra("running", false); AssistState.clipMode = i.getBooleanExtra("clip", false); AssistState.writing = i.getBooleanExtra("writing", false)
+                AssistState.saving = i.getBooleanExtra("saving", false); AssistState.since = i.getLongExtra("since", 0L); AssistState.seconds = i.getIntExtra("seconds", 15); AssistState.savedAt = i.getLongExtra("savedAt", 0L)
+                AssistState.heardAt = System.currentTimeMillis() }
         }
-        val f = IntentFilter(RecorderBridge.STATE)
+        val f = IntentFilter(RecorderBridge.STATE).apply { addAction(SafeState.STATE) }
         if (android.os.Build.VERSION.SDK_INT >= 33) s.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED) else @Suppress("UnspecifiedRegisterReceiverFlag") s.registerReceiver(receiver, f)
     }
 
@@ -327,9 +365,9 @@ class FloatingButton(private val s: AccessibilityService) {
             // The Wonderdesk icon itself, the whole size of the button: no border, no tile behind it.
             if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
-        // A small dot when an app has put a control on the button (recording, playback, a transfer).
-        if (AssistCards.list.isNotEmpty() && !recordingHide) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-            Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFFFB020)).border(1.5.dp, Color.White, CircleShape))
+        // A red dot while the screen is being recorded, and nothing for anything else.
+        if (AssistState.recording && !recordingHide) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+            Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFE5483C)).border(1.5.dp, Color.White, CircleShape))
         }
     }
 
@@ -356,6 +394,8 @@ class FloatingButton(private val s: AccessibilityService) {
         p.width = WindowManager.LayoutParams.MATCH_PARENT; p.height = WindowManager.LayoutParams.MATCH_PARENT
         p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         runCatching { wm.updateViewLayout(v, p) }
+        AssistState.ask(s); SafeState.ask(s)
+        runCatching { s.sendBroadcast(Intent("dev.wonderdesk.assist.REFRESH").setPackage("dev.wonderdesk.ripple")) }
         panelOpen.value = true
     }
 
@@ -383,51 +423,53 @@ class FloatingButton(private val s: AccessibilityService) {
         val context = LocalContext.current
         val pal = wonderPalette()
         val accent = AssistActions.accent(AssistActions.accentId(context), pal.accent)
+        val look = LocalLook.current
+        val skin = remember(look, accent) { PanelSkin.of(look, accent) }
         val open = panelOpen.value
         val bx = anchor.value[0]; val by = anchor.value[1]; val bw = anchor.value[2]; val bh = anchor.value[3]
         val acts = AssistActions.live(context)
-        val cols = if (acts.size <= 3) acts.size.coerceAtLeast(1) else 4
-        val cell = 84.dp
-        val panelW = cell * cols + 20.dp
         val density = dm.density
-        val rows = (acts.size + cols - 1) / cols
-        val cardsH = AssistCards.list.sumOf { (52 + 14 * ((it.text?.count { ch -> ch == '\n' } ?: 0)) + (if (it.progress in 0..100) 10 else 0) + (if (it.actions.isNotEmpty()) 34 else 0) + 6) }.dp
-        val panelH = 46.dp + (cell + 4.dp) * rows + 14.dp + cardsH
-        val panelWpx = panelW.value * density; val panelHpx = panelH.value * density
+        val cols = 4
+        val panelW = minOf(356f, dm.widthPixels / density - 20f).dp
+        // The real height is measured, so the panel sits right by the button whatever it holds.
+        var measured by remember { mutableIntStateOf((420 * density).toInt()) }
+        val panelWpx = panelW.value * density; val panelHpx = measured.toFloat()
         val cx = bx + bw / 2f
-        val px = (cx - panelWpx / 2f).coerceIn(8 * density, dm.widthPixels - panelWpx - 8 * density)
-        val below = by + bh + 10 * density + panelHpx < dm.heightPixels - 40 * density
-        val py = if (below) by + bh + 10 * density else (by - panelHpx - 10 * density).coerceAtLeast(24 * density)
+        val px = (cx - panelWpx / 2f).coerceIn(8 * density, (dm.widthPixels - panelWpx - 8 * density).coerceAtLeast(8 * density))
+        val gap = 10 * density; val edge = 32 * density
+        val roomBelow = dm.heightPixels - edge - (by + bh + gap); val roomAbove = by - gap - edge
+        val below = roomBelow >= panelHpx || roomBelow >= roomAbove
+        val py = (if (below) by + bh + gap else by - panelHpx - gap).coerceIn(edge, (dm.heightPixels - edge - panelHpx).coerceAtLeast(edge))
         // The menu grows out of the button and shrinks back into it, quickly.
         val origin = TransformOrigin(((cx - px) / panelWpx).coerceIn(0f, 1f), if (below) 0f else 1f)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (open) .18f else 0f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closePanel() }) {
+        /** Runs a control. Some stay on the panel, where you see it happen; the rest close it first. */
+        fun press(id: String, close: Boolean) { if (close) { closePanel(); if (id.isNotEmpty()) handler.postDelayed({ AssistActions.run(s, id) }, 180) } else AssistActions.run(s, id) }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (open) .34f else 0f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closePanel() }) {
             AnimatedVisibility(open, Modifier.offset { IntOffset(px.roundToInt(), py.roundToInt()) }, enter = scaleIn(tween(110), initialScale = .5f, transformOrigin = origin) + fadeIn(tween(90)),
                 exit = scaleOut(tween(90), targetScale = .5f, transformOrigin = origin) + fadeOut(tween(80))) {
-                Column(Modifier.width(panelW).shadow(14.dp, RoundedCornerShape(pal.panelRadius + 10.dp)).clip(RoundedCornerShape(pal.panelRadius + 10.dp)).background(pal.window).border(1.dp, pal.panelBorder, RoundedCornerShape(pal.panelRadius + 10.dp))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(10.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Wonderdesk", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = pal.text)
-                        if (AssistState.recording) Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFE5483C))); Spacer(Modifier.width(5.dp)); Text(if (AssistState.writing) "Recording" else if (AssistState.clipMode) "Clips on" else "Recording", style = MaterialTheme.typography.labelSmall, color = pal.secondaryText) }
+                val shape = RoundedCornerShape(24.dp)
+                Column(Modifier.width(panelW).heightIn(max = (dm.heightPixels / density - 64f).dp).onSizeChanged { measured = it.height }.shadow(16.dp, shape).clip(shape).panelBackdrop(skin, moving = !rememberBatterySaver()).border(1.dp, skin.edge, shape)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    if (AssistCards.enabled(context)) {
+                        MemoriesControls(s, skin) { id, close -> press(id, close) }
+                        RippleControls(s, skin) { id, close -> press(id, close) }
+                        SafeControls(s, skin) { id, close -> press(id, close) }
+                        AssistCardsSection(skin) { closePanel() }
                     }
-                    AssistCardsSection(accent) { closePanel() }
-                    if (acts.isEmpty() && AssistCards.list.isEmpty()) Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("This menu has no shortcuts.", style = MaterialTheme.typography.bodyMedium, color = pal.text)
-                        Text("Restore the default menu", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(accent.copy(alpha = .16f)).clickable { AssistActions.resetChosen(context) }.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = accent)
-                    }
+                    if (acts.isEmpty()) Text("Restore the default shortcuts", Modifier.padding(6.dp).clip(RoundedCornerShape(16.dp)).background(skin.tile).clickable { AssistActions.resetChosen(context) }.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = skin.accent)
                     acts.chunked(cols).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { a ->
-                                Column(Modifier.width(cell).height(cell + 4.dp).clip(RoundedCornerShape(pal.panelRadius + 2.dp))
-                                    .clickable { closePanel(); val id = a.id; handler.postDelayed({ AssistActions.run(s, id) }, 140) }.padding(6.dp),
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { press(a.id, true) }.padding(horizontal = 4.dp, vertical = 7.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                    val danger = a.id == "rec" && AssistState.recording
-                                    Box(Modifier.size(42.dp).clip(CircleShape).background((if (danger) Color(0xFFE5483C) else accent).copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(42.dp).clip(CircleShape).background(skin.tile), contentAlignment = Alignment.Center) {
                                         val art = a.pkg?.let { remember(it) { context.suiteArt(it, 96) } }
-                                        if (art != null) Image(art, null, Modifier.size(30.dp)) else if (a.icon != null) Icon(a.icon, null, Modifier.size(23.dp), tint = if (danger) Color(0xFFE5483C) else accent)
+                                        if (art != null) Image(art, null, Modifier.size(30.dp)) else if (a.icon != null) Icon(a.icon, null, Modifier.size(22.dp), tint = skin.accent)
                                     }
-                                    Text(a.label, Modifier.padding(top = 3.dp), style = TextStyle11, color = pal.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(a.label, Modifier.padding(top = 3.dp), style = TextStyle11, color = skin.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
