@@ -148,14 +148,23 @@ object WpConfig {
 
 /** Soft bubbles drifting up through the water. Sprites are drawn once and scaled, so a frame costs very little. */
 class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed: Long = 11, private val popping: Boolean = false) {
-    private class B(var x: Float, var y: Float, val r: Float, val speed: Float, val sway: Float, val phase: Float, val alpha: Int)
+    private class B(var x: Float, var y: Float, val r: Float, val speed: Float, val sway: Float, val phase: Float, val alpha: Int) {
+        /** Seconds spent pressed against the ice, and how long until it freezes in. */
+        var stuck = 0f; var hold = 5f + (phase * 1.7f)
+    }
     private val rnd = Random(seed)
     private val m = max(w, h).toFloat()
     private val bubbles = List(count) { spawn(true) }
     private val sprite: Bitmap = makeSprite(192)
-    /** How frozen the water is, 0 (warm) to 1 (well below zero): frost creeps over the bubbles and they rise more slowly. */
+    /** How cold the water is, 0 (warm) to 1 (well below zero): bubbles rise more slowly. */
     var cold = 0f
-    private val frost: Bitmap by lazy { makeFrost(192) }
+    /**
+     * Where the water ends above [x]: its surface, or the underside of the ice ([iced]). Bubbles never go through it. At open water they
+     * burst; under ice they spread out flat, slide along to a higher spot and after a while freeze in ([onFreeze]). Null: no surface in view.
+     */
+    var ceiling: ((Float) -> Float)? = null
+    var iced = false
+    var onFreeze: ((Float, Float, Float) -> Unit)? = null
     // The water is not always as busy: every minute or two it drifts between calm spells with a few bubbles and busy ones.
     private var busy = 1f
     private var busyTarget = 1f
@@ -179,13 +188,15 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     fun popAt(px: Float, py: Float): Boolean {
         if (!popping) return false
         var best: B? = null; var bd = Float.MAX_VALUE
-        for (b in bubbles) { val x = b.x + sin(t * .6f + b.phase) * b.sway; val d = (x - px) * (x - px) + (b.y - py) * (b.y - py); val reach = b.r + m0 * .03f; if (d < reach * reach && d < bd) { bd = d; best = b } }
+        for (b in bubbles) { val x = b.x + sway(b); val d = (x - px) * (x - px) + (b.y - py) * (b.y - py); val reach = b.r + m0 * .03f; if (d < reach * reach && d < bd) { bd = d; best = b } }
         val b = best ?: return false
-        pops.add(Pop(b.x + sin(t * .6f + b.phase) * b.sway, b.y, b.r, ice = frozen(b) > .5f))
-        val n = spawn(false); b.x = n.x; b.y = n.y + h * .3f
+        pops.add(Pop(b.x + sway(b), b.y, b.r, ice = b.stuck > .5f))
+        again(b); b.y += h * .3f
         return true
     }
     private val m0 get() = max(w, h).toFloat()
+    /** Sends a bubble back to the bottom. */
+    private fun again(b: B) { val n = spawn(false); b.x = n.x; b.y = n.y; b.stuck = 0f }
 
     private fun spawn(anywhere: Boolean): B {
         val r = m * (.006f + rnd.nextFloat() * rnd.nextFloat() * .03f)
@@ -215,7 +226,18 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
         val slow = 1f - .45f * cold
         val active = (bubbles.size * busy).toInt().coerceAtLeast(3)
         bubbles.forEachIndexed { i, b ->
-            b.y -= b.speed * dt * slow
+            val top = ceiling?.invoke(b.x)?.plus(b.r * .5f)
+            if (top == null || b.y > top) { b.y -= b.speed * dt * slow; b.stuck = (b.stuck - dt * 2f).coerceAtLeast(0f) }
+            if (top != null && b.y <= top) {
+                if (!iced) { if (b.y > top - b.r * 3f && b.y > 0f && pops.size < 14) pops.add(Pop(b.x + sway(b), top, b.r * .7f, ice = false)); again(b) }
+                // The ice grew past it, or it has been there long enough.
+                else if (b.y < top - b.r * 3f || b.stuck > b.hold) { onFreeze?.invoke(b.x + sway(b), b.y - b.r * .3f, b.r); again(b); if (i >= active) b.y = h + b.r * 4 }
+                else {
+                    b.stuck += dt; b.y = top
+                    val reach = b.r * 1.5f; val slope = (ceiling!!(b.x + reach) - ceiling!!(b.x - reach)) / reach
+                    b.x = (b.x - slope * m * .03f * dt).coerceIn(b.r, w - b.r)
+                }
+            }
             // Bubbles past the current count wait below the screen until the water gets busy again.
             if (b.y < -b.r * 3) { val n = spawn(false); b.x = n.x; b.y = if (i < active) n.y else h + b.r * 4 + rnd.nextFloat() * h }
             else if (i >= active && b.y > h + b.r * 2) b.y = h + b.r * 4
@@ -228,62 +250,22 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
             val vents = 3; val n = (dt * 110f).toInt().coerceAtLeast(1)
             repeat(n) { if (burst.size < 420) { val v = (rnd.nextInt(vents) + .5f) / vents; burst.add(floatArrayOf(w * (v + (rnd.nextFloat() - .5f) * .35f), h + rnd.nextFloat() * h * .05f, m * (.003f + rnd.nextFloat() * rnd.nextFloat() * .012f), m * (.12f + rnd.nextFloat() * .16f), rnd.nextFloat() * 6.28f)) } }
         }
-        if (burst.isNotEmpty()) { val it = burst.iterator(); while (it.hasNext()) { val q = it.next(); q[1] -= q[3] * dt * slow; q[0] += sin(t * 3f + q[4]) * m * .02f * dt; if (q[1] < -q[2] * 3) it.remove() } }
+        if (burst.isNotEmpty()) { val it = burst.iterator(); while (it.hasNext()) { val q = it.next(); q[1] -= q[3] * dt * slow; q[0] += sin(t * 3f + q[4]) * m * .02f * dt; if (q[1] < (ceiling?.invoke(q[0]) ?: (-q[2] * 3))) it.remove() } }
     }
 
-    /**
-     * A bubble that has frozen solid: a ball of blue ice with flat faces, a six-armed crystal inside and rime spikes all around, so its
-     * outline is jagged where a bubble's is a smooth ring. Drawn [ICE_SPREAD] times as wide as the bubble, to have room for the spikes.
-     */
-    private fun makeFrost(n: Int): Bitmap {
-        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b); val mid = n / 2f; val r = mid / ICE_SPREAD; val fr = Random(5)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG); val path = android.graphics.Path()
-        // rime spikes, longer and shorter
-        for (i in 0 until 22) {
-            val a = i * 6.2832f / 22 + (fr.nextFloat() - .5f) * .12f; val len = r * (1.12f + fr.nextFloat() * .34f); val wd = .085f
-            path.rewind(); path.moveTo(mid + cos(a - wd) * r * .93f, mid + sin(a - wd) * r * .93f); path.lineTo(mid + cos(a) * len, mid + sin(a) * len); path.lineTo(mid + cos(a + wd) * r * .93f, mid + sin(a + wd) * r * .93f); path.close()
-            p.color = if (i % 2 == 0) 0xF2FFFFFF.toInt() else 0xE0CDEBFF.toInt(); c.drawPath(path, p)
-        }
-        // the body, cut into faces of slightly different blues
-        val rim = List(9) { i -> val a = i * 6.2832f / 9 + .2f; floatArrayOf(mid + cos(a) * r, mid + sin(a) * r) }
-        val core = List(9) { i -> val a = i * 6.2832f / 9 + .55f; floatArrayOf(mid + cos(a) * r * .56f, mid + sin(a) * r * .56f) }
-        val blues = intArrayOf(0xFF8CC8F0.toInt(), 0xFFB4DEF8.toInt(), 0xFF6FB2E4.toInt(), 0xFFD6EEFC.toInt(), 0xFF9AD0F2.toInt())
-        fun face(col: Int, vararg q: FloatArray) { path.rewind(); q.forEachIndexed { i, v -> if (i == 0) path.moveTo(v[0], v[1]) else path.lineTo(v[0], v[1]) }; path.close(); p.color = col; c.drawPath(path, p) }
-        for (i in 0 until 9) {
-            face(blues[i % 5], rim[i], rim[(i + 1) % 9], core[i]); face(blues[(i + 2) % 5], core[i], rim[(i + 1) % 9], core[(i + 1) % 9])
-        }
-        face(0xFFC4E6FA.toInt(), *core.toTypedArray())
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.WHITE }
-        line.strokeWidth = n * .022f; path.rewind(); rim.forEachIndexed { i, v -> if (i == 0) path.moveTo(v[0], v[1]) else path.lineTo(v[0], v[1]) }; path.close(); c.drawPath(path, line)
-        // the crystal inside
-        for (i in 0 until 6) {
-            val a = i * 1.0472f; val x1 = mid + cos(a) * r * .66f; val y1 = mid + sin(a) * r * .66f
-            line.strokeWidth = n * .02f; c.drawLine(mid, mid, x1, y1, line)
-            line.strokeWidth = n * .013f
-            for (k in 1..2) { val f = .3f + k * .2f; val bx = mid + cos(a) * r * f; val by = mid + sin(a) * r * f; val l = r * .19f
-                c.drawLine(bx, by, bx + cos(a + .9f) * l, by + sin(a + .9f) * l, line); c.drawLine(bx, by, bx + cos(a - .9f) * l, by + sin(a - .9f) * l, line) }
-        }
-        return b
-    }
-
-    /** How far one bubble has frozen, 0 or 1 with a short change between: they don't all freeze at the same temperature. */
-    private fun frozen(b: B): Float { val at = .12f + (b.phase / 6.28f) * .5f; return ((cold - at) / .1f).coerceIn(0f, 1f) }
+    /** Pressed against the ice a bubble lies still; in open water it sways. */
+    private fun sway(b: B) = sin(t * .6f + b.phase) * b.sway * (1f - flat(b))
+    private fun flat(b: B): Float { val f = (b.stuck / .7f).coerceIn(0f, 1f); return f * f * (3 - 2 * f) }
 
     fun draw(c: Canvas) {
-        val frosty = cold > .02f
         for (b in bubbles) {
             if (b.y > h + b.r * 2) continue
-            val x = b.x + sin(t * .6f + b.phase) * b.sway
-            dst.set(x - b.r, b.y - b.r, x + b.r, b.y + b.r)
-            val ice = if (frosty) frozen(b) else 0f
-            if (ice < 1f) { paint.alpha = (b.alpha * (1f - ice)).toInt(); c.drawBitmap(sprite, src, dst, paint) }
-            if (ice > 0f) {
-                // Ice is solid and tumbles slowly; a bubble only sways.
-                val r = b.r * ICE_SPREAD
-                c.save(); c.translate(x, b.y); c.rotate((t * (8f + b.phase * 3f) + b.phase * 57f) * (if (b.alpha % 2 == 0) 1 else -1))
-                dst.set(-r, -r, r, r); paint.alpha = ((170 + b.alpha / 3) * ice).toInt().coerceIn(0, 255); c.drawBitmap(frost, src, dst, paint); c.restore()
-            }
+            val x = b.x + sway(b); val f = flat(b)
+            // A little wobble as it hits the ice, then wide and flat.
+            val hit = if (b.stuck > 0f) sin(b.stuck * 14f) * .16f * (1f - (b.stuck / .9f)).coerceAtLeast(0f) else 0f
+            val rx = b.r * (1f + .75f * f + hit); val ry = b.r * (1f - .56f * f - hit)
+            dst.set(x - rx, b.y - ry, x + rx, b.y + ry)
+            paint.alpha = b.alpha; c.drawBitmap(sprite, src, dst, paint)
         }
         if (burst.isNotEmpty()) {
             paint.alpha = 200
@@ -326,8 +308,6 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     }
 
     companion object {
-        private const val ICE_SPREAD = 1.5f
-
         /** Set by the wallpaper preview's "Bubble burst" button: the next frame starts a burst. */
         @Volatile var burstRequested = false
 
@@ -336,7 +316,7 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
             val c = Weather.conditions()
             val t = c?.tempC ?: Float.NaN
             return when {
-                !t.isNaN() -> ((4f - t) / 10f).coerceIn(0f, 1f)          // frost starts near 4 °C, full ice at -6 °C
+                !t.isNaN() -> ((4f - t) / 10f).coerceIn(0f, 1f)          // ice from about 1 °C, thickest at -6 °C
                 c != null && c.snow > 0f -> .55f + c.snow * .35f
                 Weather.season() == Weather.Season.WINTER -> .3f
                 else -> 0f

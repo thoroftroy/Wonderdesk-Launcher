@@ -85,7 +85,10 @@ data class SceneConfig(
 }
 
 /** What is going on around the scene right now. */
-class Env(var hour: Float, var battery: Int, var charging: Boolean)
+class Env(var hour: Float, var battery: Int, var charging: Boolean) {
+    /** Set by the weather when the water's surface is in view; see [BubbleField.ceiling]. */
+    var ceiling: ((Float) -> Float)? = null; var iced = false; var onFreeze: ((Float, Float, Float) -> Unit)? = null
+}
 
 private fun blend(a: Int, b: Int, f: Float): Int {
     val t = f.coerceIn(0f, 1f)
@@ -237,13 +240,14 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
         super.step(dt, env, cfg)
         lastHour = env.hour
         field.cold += (BubbleField.coldness() - field.cold) * (dt * .5f).coerceAtMost(1f)
+        field.ceiling = env.ceiling; field.iced = env.iced; field.onFreeze = env.onFreeze
         field.step(dt)
         scheduleEvents(dt, cfg, false) { val left = rnd.nextBoolean(); val f = Fish(if (left) -m * .1f else w + m * .1f, h * (.3f + rnd.nextFloat() * .4f), m * (.012f + rnd.nextFloat() * .01f), if (left) 1 else -1); fish.add(f); fishDir[f] = f.dir }
         val it = fish.iterator()
         while (it.hasNext()) { val f = it.next(); f.x += (fishDir[f] ?: 1) * m * .09f * dt; if (f.x < -m * .2f || f.x > w + m * .2f) { it.remove(); fishDir.remove(f) } }
         val night = nightness(env.hour)
         // Plankton drifts more lazily at night.
-        for (s in motes) { s[1] -= s[4] * dt * (1f - night * .5f); s[0] += sin(time * .4f + s[3]) * m * .004f * dt * 8; if (s[1] < -10f) { s[1] = h + 10f; s[0] = rnd.nextFloat() * w } }
+        for (s in motes) { s[1] -= s[4] * dt * (1f - night * .5f); s[0] += sin(time * .4f + s[3]) * m * .004f * dt * 8; if (s[1] < (env.ceiling?.invoke(s[0]) ?: -10f)) { s[1] = h + 10f; s[0] = rnd.nextFloat() * w } }
         if (cloudAt >= 0f) { cloudAt += dt / cloudLen; if (cloudAt >= 1f) cloudAt = -1f }
         else { nextCloud -= dt; if (nextCloud <= 0f) { cloudAt = 0f; cloudLen = 9f + rnd.nextFloat() * 10f; nextCloud = 40f + rnd.nextFloat() * 70f } }
     }
@@ -842,9 +846,10 @@ class SceneRunner(private val w: Int, private val h: Int) {
         val real = now.hour + now.minute / 60f + now.second / 3600f
         env.hour = if (cfg.fixedHour >= 0) cfg.fixedHour else if (cfg.daySpeed == 1) Sun.sceneHour(real) else (real + clock * cfg.daySpeed / 3600f) % 24f
         val base = effective(cfg).first
-        scene(base).step(dt, env, cfg)
         weather.lowPower = Weather.lowPower
         weather.step(dt, base, Weather.conditions(), Weather.season())
+        env.ceiling = if (base == "aqua") weather.ceiling() else null; env.iced = weather.iced; env.onFreeze = weather::freezeIn
+        scene(base).step(dt, env, cfg)
     }
 
     fun draw(c: Canvas, cfg: SceneConfig) {
@@ -865,7 +870,7 @@ class SceneRunner(private val w: Int, private val h: Int) {
         }
     }
 
-    fun tap(x: Float, y: Float, cfg: SceneConfig) { scene(effective(cfg).first).tap(x, y) }
+    fun tap(x: Float, y: Float, cfg: SceneConfig) { val base = effective(cfg).first; if (base != "aqua" || !weather.tap(x, y)) scene(base).tap(x, y) }
     fun hour() = env.hour
 
     companion object {

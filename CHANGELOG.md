@@ -1,5 +1,12 @@
 # Launcher changelog
 
+## v0.16.0
+
+- **Frozen water, made anew** (reported 25 December). In the cold the water gets a thick sheet of ice you look into: frosted at the top and deep blue below, with layers, cracks that catch the light, and columns of bubbles that froze in as they rose. Daylight comes through it into darker, colder water
+- **Bubbles stop at the ice.** They used to float straight through it. Now they press against its underside, spread out flat, slide to a higher spot and after a while freeze in as white discs. In rain, when the surface is open, they burst there
+- The balls of ice and the icicles under water are gone. Tap the ice to crack it
+- Back closes an open menu again. On Android 13 and later it did nothing
+
 ## v0.15.0
 
 - **Fixed: the floating button stuck on "recording".** Android silently dropped the button's Stop, Clip and Wake commands because of a permission mix-up. They arrive now, and the button asks Memories what it is really doing each time it opens, also when Android closed Memories in the middle of a recording

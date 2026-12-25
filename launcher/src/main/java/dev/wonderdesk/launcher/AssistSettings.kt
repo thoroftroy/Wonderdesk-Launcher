@@ -128,7 +128,7 @@ private fun GesturePicker(label: String, key: String) {
     var cur by remember { mutableStateOf(AssistActions.gesture(context, key)) }
     Box {
         ListRow(label, subtitle = AssistActions.GESTURES.firstOrNull { it.first == cur }?.second ?: "Nothing", chevron = true, onClick = { open = true })
-        DropdownMenu(open, { open = false }) {
+        DropdownMenu(open, { open = false }) { MenuBack { open = false };
             AssistActions.GESTURES.forEach { (id, name) -> DropdownMenuItem({ Text(name) }, { open = false; cur = id; AssistActions.set(context, "g_$key", id) }) }
         }
     }

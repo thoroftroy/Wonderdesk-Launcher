@@ -812,7 +812,7 @@ private fun MenuBar(onApps: () -> Unit, onSearch: () -> Unit, onSettings: () -> 
                     if (st.barName) Spacer(Modifier.width((6 * scale).dp))
                     if (st.barName) Text("Wonderdesk", style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 14.sp * scale, color = ink), maxLines = 1)
                 }
-                DropdownMenu(orb, { orb = false }, Modifier.background(pal.panel)) {
+                DropdownMenu(orb, { orb = false }, Modifier.background(pal.panel)) { MenuBack { orb = false };
                     DropdownMenuItem({ Text("All apps (Beacon)") }, { orb = false; onApps() }, leadingIcon = { Icon(WonderIcons.Apps, null) })
                     DropdownMenuItem({ Text("Add a widget…") }, { orb = false; onWidgets() }, leadingIcon = { Icon(WonderIcons.Widgets, null) })
                     DropdownMenuItem({ Text("Desktop & wallpaper…") }, { orb = false; onWallpaper() }, leadingIcon = { Icon(WonderIcons.Wallpaper, null) })
@@ -833,7 +833,7 @@ private fun MenuBar(onApps: () -> Unit, onSearch: () -> Unit, onSettings: () -> 
                     if (st.barName) Spacer(Modifier.width((6 * scale).dp))
                     if (st.barName) Text("Wonderdesk", style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 14.sp * scale, color = ink), maxLines = 1)
                 }
-                DropdownMenu(orb, { orb = false }, Modifier.background(pal.panel)) {
+                DropdownMenu(orb, { orb = false }, Modifier.background(pal.panel)) { MenuBack { orb = false };
                     DropdownMenuItem({ Text("All apps (Beacon)") }, { orb = false; onApps() }, leadingIcon = { Icon(WonderIcons.Apps, null) })
                     DropdownMenuItem({ Text("Add a widget…") }, { orb = false; onWidgets() }, leadingIcon = { Icon(WonderIcons.Widgets, null) })
                     DropdownMenuItem({ Text("Desktop & wallpaper…") }, { orb = false; onWallpaper() }, leadingIcon = { Icon(WonderIcons.Wallpaper, null) })
@@ -1037,7 +1037,7 @@ private fun Launchpad(drag: DragController, focusSearch: Boolean, onClose: () ->
                 }
                 Box {
                     Icon(WonderIcons.Sort, "Sort", Modifier.padding(start = 8.dp).clip(CircleShape).clickable { sortMenu = true }.padding(8.dp), tint = Color.White)
-                    DropdownMenu(sortMenu, { sortMenu = false }) {
+                    DropdownMenu(sortMenu, { sortMenu = false }) { MenuBack { sortMenu = false };
                         SORTS.forEach { (id, name) -> DropdownMenuItem({ Text(name) }, { sortMenu = false; Home.settings = Home.settings.copy(launchpadSort = id); Home.save(context) },
                             trailingIcon = if (id == sort) ({ Icon(WonderIcons.Check, null) }) else null) }
                     }
@@ -1212,7 +1212,7 @@ private fun FolderPopup(f: Item.Folder, origin: Rect, drag: DragController, hapt
                             Image(a.icon, null, Modifier.size(52.dp))
                             Text(Home.label(a), style = MaterialTheme.typography.labelSmall.copy(color = wonderPalette().text), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
-                        DropdownMenu(menuFor == key, { menuFor = null }) {
+                        DropdownMenu(menuFor == key, { menuFor = null }) { MenuBack { menuFor = null };
                             DropdownMenuItem({ Text("Take out of folder") }, { menuFor = null; removeFromFolder(context, f.id, key); Home.addShortcut(context, key, f.page, f.x to f.y) })
                             DropdownMenuItem({ Text("App info") }, { menuFor = null; context.appInfo(a) })
                             DropdownMenuItem({ Text("Uninstall") }, { menuFor = null; context.uninstall(a) })
@@ -1705,7 +1705,7 @@ private fun LauncherSettings(onClose: () -> Unit, onWallpaper: () -> Unit) {
                     var open by remember { mutableStateOf(false) }
                     Box {
                         ListRow(label, trailing = { Text(gestureName(cur), color = wonderPalette().secondaryText) }, chevron = true, onClick = { open = true })
-                        DropdownMenu(open, { open = false }) {
+                        DropdownMenu(open, { open = false }) { MenuBack { open = false };
                             listOf("launchpad", "search", "notifications", "lock", "none").forEach { g -> DropdownMenuItem({ Text(gestureName(g)) }, { open = false; setter(g); if (g == "lock" && LockService.instance == null) lockGuide = true }) }
                         }
                     }
@@ -1715,7 +1715,7 @@ private fun LauncherSettings(onClose: () -> Unit, onWallpaper: () -> Unit) {
                 var sortOpen by remember { mutableStateOf(false) }
                 Box {
                     ListRow("Sort apps", trailing = { Text(SORTS.first { it.first == s.launchpadSort }.second, color = wonderPalette().secondaryText) }, chevron = true, onClick = { sortOpen = true })
-                    DropdownMenu(sortOpen, { sortOpen = false }) { SORTS.forEach { (id, n) -> DropdownMenuItem({ Text(n) }, { sortOpen = false; set(s.copy(launchpadSort = id)) }) } }
+                    DropdownMenu(sortOpen, { sortOpen = false }) { MenuBack { sortOpen = false }; SORTS.forEach { (id, n) -> DropdownMenuItem({ Text(n) }, { sortOpen = false; set(s.copy(launchpadSort = id)) }) } }
                 }
                 PanelDivider()
                 SwitchRow("Folders first", s.lpFoldersFirst, { set(s.copy(lpFoldersFirst = it)) }, help = "Shows folders before apps in the all-apps screen."); PanelDivider()
