@@ -1,6 +1,6 @@
 # Launcher changelog
 
-## Unreleased
+## v0.17.0
 
 - **Ice and snow under water, all new** (reported 26 December). No more strip of ice over the same old water: in the cold you look up at a frozen ceiling that runs away into the distance, with plates, cracks, frost and frozen-in bubbles, and the sun behind it. The water itself turns clear polar blue, slow and quiet, frost grows in the corners, and the bubbles carry feathers of ice. On clear freezing nights there are northern lights above. Snow lands on the ice flake by flake and slowly covers it, and the water below turns pale
 - **Rain no longer looks like boiling** (reported 31 December). You look up at a grey, moving surface with a ring here and there where a drop falls, spreading slowly. Lightning lights up the water from above
@@ -8,6 +8,7 @@
 - Tap the ice to crack it, anywhere on it. Cracks follow the perspective
 - **The floating button's panel is a small window again** (reported 1 January), with the sections you use open and the others folded, and a Close button that stays in place. Opening it no longer takes the screen away from the app below, so a Discord call stays as it is. For this, choose None and then Wonderdesk Launcher once more as your digital assistant; the panel has a button for it
 - **Wayfinder in the panel** instead of only the Safe folder: browse, search, downloads, camera, network, recycle bin, and the Safe folder. While that is locked there is only Unlock, no Open
+- **Every question and name box follows your look.** Many of them had stock purple buttons, and stayed light in the dark looks
 
 ## v0.16.0
 
