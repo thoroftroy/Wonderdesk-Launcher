@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -85,10 +86,12 @@ private val Good = Color(0xFF4CD97B)
 private val Off = Color(0xFF8B9BB0)
 private val Busy = Color(0xFFFFC14D)
 
-/** One app's controls: its picture, how it is doing, and its buttons. */
+/** One app's controls: its picture, how it is doing, and its buttons. The arrow folds the buttons away, and that is remembered. */
 @Composable
-private fun Section(pkg: String, title: String, status: String, light: Color, skin: PanelSkin, onOpen: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(pkg: String, title: String, status: String, light: Color, skin: PanelSkin, onOpen: () -> Unit, content: (@Composable ColumnScope.() -> Unit)?) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("assist", android.content.Context.MODE_PRIVATE) }
+    var folded by remember(pkg) { mutableStateOf(prefs.getBoolean("folded.$pkg", false)) }
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(skin.tile).border(1.dp, skin.edge.copy(alpha = .12f), RoundedCornerShape(16.dp)).padding(10.dp).animateContentSize()) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
             val art = remember(pkg) { context.suiteArt(pkg, 72) }
@@ -100,8 +103,11 @@ private fun Section(pkg: String, title: String, status: String, light: Color, sk
                     Text(status, color = skin.soft, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (content != null) Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = if (folded) "Show the buttons of $title" else "Fold $title") { folded = !folded; prefs.edit().putBoolean("folded.$pkg", folded).apply() }, contentAlignment = Alignment.Center) {
+                Icon(WonderIcons.ExpandMore, if (folded) "Show $title" else "Fold $title", Modifier.size(22.dp).graphicsLayer { rotationZ = if (folded) 0f else 180f }, tint = skin.soft)
+            }
         }
-        content()
+        if (!folded && content != null) content()
     }
 }
 
@@ -109,9 +115,9 @@ private fun Section(pkg: String, title: String, status: String, light: Color, sk
 private fun RowScope.Control(icon: ImageVector, label: String, skin: PanelSkin, on: Boolean = false, tint: Color? = null, enabled: Boolean = true, click: () -> Unit) {
     val c = tint ?: skin.accent
     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) c.copy(alpha = .30f) else Color.White.copy(alpha = if (enabled) .10f else .04f))
-        .clickable(enabled = enabled, onClick = click).padding(horizontal = 3.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        .clickable(enabled = enabled, onClick = click).padding(horizontal = 1.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, Modifier.size(20.dp), tint = if (enabled) c else skin.soft.copy(alpha = .5f))
-        Text(label, Modifier.padding(top = 3.dp), color = if (enabled) skin.text else skin.soft.copy(alpha = .6f), style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.padding(top = 3.dp), color = if (enabled) skin.text else skin.soft.copy(alpha = .6f), style = MaterialTheme.typography.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp), letterSpacing = androidx.compose.ui.unit.TextUnit(0f, androidx.compose.ui.unit.TextUnitType.Sp)), maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -156,22 +162,29 @@ fun MemoriesControls(s: AccessibilityService, skin: PanelSkin, run: (id: String,
     }
 }
 
-/** Wayfinder's Safe folder: locked or open, who can read from it, and the way in and out. */
+/** Wayfinder: how full the phone is, the places you go to most, and the Safe folder. While that is locked there is only the way to unlock it. */
 @Composable
-fun SafeControls(s: AccessibilityService, skin: PanelSkin, run: (id: String, close: Boolean) -> Unit) {
-    if (!SafeState.known) return
-    val open = SafeState.unlocked; val apps = SafeState.apps
-    val status = when {
-        !SafeState.setUp -> "Not set up yet"
-        !open -> "Locked"
-        apps.isEmpty() -> "Unlocked, only Wayfinder can open the files"
-        else -> "Unlocked. ${apps.joinToString(" and ")} can open ${if (SafeState.files == 1) "a file" else "${SafeState.files} files"}"
-    }
-    Section("dev.wonderdesk.wayfinder", "Safe folder", status, if (!open) Off else if (apps.isEmpty()) Busy else Rec, skin, { run("safeopen", true) }) {
+fun WayfinderControls(s: AccessibilityService, skin: PanelSkin, run: (id: String, close: Boolean) -> Unit) {
+    if (!remember { installed(s, "dev.wonderdesk.wayfinder") }) return
+    val (free, all) = remember { runCatching { android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).let { it.availableBytes to it.totalBytes } }.getOrDefault(0L to 0L) }
+    fun gb(b: Long) = if (b >= 10_000_000_000) "${b / 1_000_000_000} GB" else "%.1f GB".format(b / 1e9)
+    val full = all > 0 && free < all / 12
+    val known = SafeState.known; val open = known && SafeState.unlocked; val apps = SafeState.apps
+    // Of a locked Safe folder nothing is said but that it is locked.
+    val safe = when { !known || !SafeState.setUp -> ""; !open -> "  ·  Safe locked"; apps.isEmpty() -> "  ·  Safe open"
+        else -> "  ·  Safe open, ${apps.joinToString(" and ")} can see ${if (SafeState.files == 1) "a file" else "${SafeState.files} files"}" }
+    Section("dev.wonderdesk.wayfinder", "Wayfinder", (if (all > 0) "${gb(free)} free" else "Files on this phone") + safe, if (open) Rec else if (full) Busy else Good, skin, { run("app:dev.wonderdesk.wayfinder", true) }) {
         Row(Modifier.fillMaxWidth().padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (open) Control(WonderIcons.Lock, "Lock now", skin, on = true, tint = Rec) { run("safelock", false) }
-            else Control(WonderIcons.LockOpen, if (SafeState.setUp) "Unlock" else "Set a password", skin, tint = Good) { run("safeunlock", true) }
-            Control(WonderIcons.Folder, "Open", skin) { run("safeopen", true) }
+            Control(WonderIcons.Folder, "Browse", skin) { run("wf:browse", true) }
+            Control(WonderIcons.Search, "Search", skin) { run("wf:search", true) }
+            Control(WonderIcons.Download, "Downloads", skin) { run("wf:Download", true) }
+            Control(WonderIcons.PhotoLibrary, "Camera", skin) { run("wf:DCIM", true) }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Control(WonderIcons.Hub, "Network", skin) { run("wf:network", true) }
+            Control(WonderIcons.Delete, "Bin", skin) { run("wf:trash", true) }
+            if (open) { Control(WonderIcons.Shield, "Open Safe", skin) { run("safeopen", true) }; Control(WonderIcons.Lock, "Lock Safe", skin, on = true, tint = Rec) { run("safelock", false) } }
+            else if (known) Control(WonderIcons.LockOpen, if (SafeState.setUp) "Unlock Safe" else "Set up Safe", skin, tint = Good) { run("safeunlock", true) }
         }
     }
 }
@@ -182,7 +195,7 @@ fun RippleControls(s: AccessibilityService, skin: PanelSkin, run: (id: String, c
     if (!remember { installed(s, "dev.wonderdesk.ripple") }) return
     val cards = AssistCards.list.filter { it.isRipple }
     if (cards.isEmpty()) {
-        Section("dev.wonderdesk.ripple", "Ripple", "No computer in use", Off, skin, { run("app:dev.wonderdesk.ripple", true) }) {}
+        Section("dev.wonderdesk.ripple", "Ripple", "No computer in use", Off, skin, { run("app:dev.wonderdesk.ripple", true) }, null)
         return
     }
     var asked by remember { mutableStateOf<String?>(null) }

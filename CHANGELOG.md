@@ -1,5 +1,14 @@
 # Launcher changelog
 
+## Unreleased
+
+- **Ice and snow under water, all new** (reported 26 December). No more strip of ice over the same old water: in the cold you look up at a frozen ceiling that runs away into the distance, with plates, cracks, frost and frozen-in bubbles, and the sun behind it. The water itself turns clear polar blue, slow and quiet, frost grows in the corners, and the bubbles carry feathers of ice. On clear freezing nights there are northern lights above. Snow lands on the ice flake by flake and slowly covers it, and the water below turns pale
+- **Rain no longer looks like boiling** (reported 31 December). You look up at a grey, moving surface with a ring here and there where a drop falls, spreading slowly. Lightning lights up the water from above
+- **Bliss has real weather too**: clouds that close the sky in rain, silver grass in frost, and white hills with a few stalks sticking out of the snow
+- Tap the ice to crack it, anywhere on it. Cracks follow the perspective
+- **The floating button's panel is a small window again** (reported 1 January), with the sections you use open and the others folded, and a Close button that stays in place. Opening it no longer takes the screen away from the app below, so a Discord call stays as it is. For this, choose None and then Wonderdesk Launcher once more as your digital assistant; the panel has a button for it
+- **Wayfinder in the panel** instead of only the Safe folder: browse, search, downloads, camera, network, recycle bin, and the Safe folder. While that is locked there is only Unlock, no Open
+
 ## v0.16.0
 
 - **Frozen water, made anew** (reported 25 December). In the cold the water gets a thick sheet of ice you look into: frosted at the top and deep blue below, with layers, cracks that catch the light, and columns of bubbles that froze in as they rose. Daylight comes through it into darker, colder water

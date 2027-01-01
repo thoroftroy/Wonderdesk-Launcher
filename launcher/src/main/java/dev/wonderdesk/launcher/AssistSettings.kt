@@ -45,6 +45,7 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
     // Checked again each time you come back from Android's settings.
     val resumed = rememberIsResumed()
     val isAssistant = remember(resumed) { AssistActions.isAssistant(context) }
+    val old = remember(resumed) { AssistActions.oldAssistant(context) }
     Panel(title = "Floating button", footer = "A button that floats over every app, like Assistive Touch. Drag it anywhere, tap it for shortcuts. It uses the accessibility switch, and only presses buttons you choose; it reads nothing on screen. While the screen is being recorded it draws nothing, so it never appears in a recording.") {
         SwitchRow("Floating button", on, { v -> on = v; AssistActions.setEnabled(context, v); if (v && LockService.instance == null) needAccess() }, icon = WonderIcons.TouchApp, tint = Color(0xFF1E7FE8), help = "A small button that floats over every app. Tap it for shortcuts like screenshots, recording and notes. It needs the Wonderdesk accessibility switch.")
         if (on) {
@@ -57,7 +58,7 @@ fun AssistSettingsPanel(needAccess: () -> Unit) {
                     else "The button stays on screen; holding the power button also opens its menu", icon = WonderIcons.Bolt, tint = Color(0xFFE8831E))
                 PanelDivider()
             }
-            ListRow(if (isAssistant) "Power button: Wonderdesk Launcher" else "Open with the power button", subtitle = if (isAssistant) "Holding the power button (or the assistant swipe) opens this menu. Tap to change the Digital assistant app" else "Choose Wonderdesk Launcher as the Digital assistant app. Then holding the power button (or the assistant swipe) opens this menu instead of Google's assistant", icon = WonderIcons.TouchApp, tint = Color(0xFF1E7FE8), chevron = true,
+            ListRow(if (isAssistant) "Power button: Wonderdesk Launcher" else "Open with the power button", subtitle = if (old) "Calls shrink to a small window when this menu opens. To stop that, tap here, choose None as the Digital assistant app and then Wonderdesk Launcher again. Once is enough" else if (isAssistant) "Holding the power button (or the assistant swipe) opens this menu. Tap to change the Digital assistant app" else "Choose Wonderdesk Launcher as the Digital assistant app. Then holding the power button (or the assistant swipe) opens this menu instead of Google's assistant", icon = WonderIcons.TouchApp, tint = Color(0xFF1E7FE8), chevron = true,
                 onClick = { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } } })
             PanelDivider()
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

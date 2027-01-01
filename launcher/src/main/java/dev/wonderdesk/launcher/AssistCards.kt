@@ -116,7 +116,7 @@ private fun CardRow(card: AssistCard, skin: PanelSkin, close: () -> Unit) {
  * section never grows past a fixed height and scrolls, every card can be swiped or crossed away, and there is Clear all.
  */
 @Composable
-fun AssistCardsSection(skin: PanelSkin, close: () -> Unit) {
+fun AssistCardsSection(skin: PanelSkin, scrollable: Boolean = true, close: () -> Unit) {
     val context = LocalContext.current
     val accent = skin.accent
     LaunchedEffect(AssistCards.list.size) { AssistCards.prune() }
@@ -128,7 +128,7 @@ fun AssistCardsSection(skin: PanelSkin, close: () -> Unit) {
             Text("Also running", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = skin.soft)
             Text("Clear all", Modifier.clip(RoundedCornerShape(10.dp)).clickable { AssistCards.list.removeAll { !it.isRipple } }.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = accent)
         }
-        Column(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().then(if (scrollable) Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState()) else Modifier), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             groups.forEach { (pkg, cards) ->
                 val expanded = pkg in open
                 if (cards.size > 1) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = if (expanded) open - pkg else open + pkg }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

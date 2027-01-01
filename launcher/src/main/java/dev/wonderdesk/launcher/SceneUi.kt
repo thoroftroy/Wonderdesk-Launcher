@@ -217,7 +217,6 @@ fun ScenePreview(id: String, onClose: () -> Unit) {
                     Weather.Season.values().forEach { s2 -> pill(s2.label, se == s2) { se = s2; Weather.previewSeason = s2 } }
                 }
                 Row(androidx.compose.ui.Modifier.scrollRow(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                    pill("Freezing", wx == "freezing") { wx = "freezing"; Weather.previewWeather = "freezing" }
                     pill("Bubble burst", false) { BubbleField.burstRequested = true }
                 }
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {

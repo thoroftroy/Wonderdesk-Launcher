@@ -143,7 +143,7 @@ object Weather {
         }
     }
 
-    val PRESETS = listOf("clear", "cloudy", "fog", "rain", "snow", "storm")
+    val PRESETS = listOf("clear", "cloudy", "fog", "rain", "storm", "snow", "freezing")
     fun preset(id: String) = when (id) {
         "cloudy" -> fromCode(3, .9f, 4f, Float.NaN)
         "fog" -> fromCode(45, .8f, 1f, Float.NaN)
@@ -161,14 +161,11 @@ object Weather {
 }
 
 /**
- * Draws the weather and season over a scene, each kind in its own colours: slate and teal for rain, pale blue and white for snow, dark
- * indigo for a storm, milk for fog.
+ * What the weather is doing to the scene, moving slowly from one kind to the next, and the things that fall through the air.
  *
- * Aqua looks up from under water. In rain or snow the surface comes into view at the top of the screen, with a strip of sky above it:
- * raindrops fall there, dent the water, send rings along it and pull small bubbles down. In the cold it freezes over ([IceSheet]): a thick
- * sheet you look into, with the light coming through it, and bubbles that get stuck under it. Falling snow piles up on top, a little
- * higher the longer it snows. Bliss gets rain with splashes in the
- * grass, or snow that slowly covers the ground, and leaves and petals. Space (Super) has no weather. Fewer particles in Battery Saver.
+ * The scenes take their colours and shapes from [ice], [pile], [rainTint], [snowTint] and [stormTint] themselves: Aqua gets a surface with
+ * rings or a ceiling of ice ([Overhead]), Bliss a closed sky, wet or white hills. Only what really is in front of the scene is drawn here:
+ * rain and snow in the air, leaves, petals, fog and lightning. Space (Super) has no weather. Fewer particles in Battery Saver.
  */
 class WeatherLayer(private val w: Int, private val h: Int) {
     private val rnd = Random(17)
@@ -176,50 +173,25 @@ class WeatherLayer(private val w: Int, private val h: Int) {
     private val drops = ArrayList<P>()
     private val flakes = ArrayList<P>()
     private val leaves = ArrayList<P>()
-    /** Where drops hit the water: x, and a for the time since. */
-    private val hits = ArrayList<P>()
-    /** Small bubbles pulled under by a drop, on their way up again. */
-    private val fizz = ArrayList<P>()
     /** Droplets thrown up by a hit: v is the speed up, r the speed sideways. */
     private val splash = ArrayList<P>()
-    private var flash = 0f
+    /** Lightning, 1 at the strike. */
+    var flash = 0f; private set
     private var nextFlash = 10f
     private var t = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = android.graphics.Path()
+    private val soft = Paint(Paint.FILTER_BITMAP_FLAG); private val box = android.graphics.RectF()
+    private val flake by lazy { glowSprite(48, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0x00FFFFFF) }
     var lowPower = false
 
     // How far each thing has come, moving slowly to what the weather asks for. The first frame starts where it belongs.
     private var started = false
-    private var surface = 0f; private var ice = 0f; private var pile = 0f; private var rainTint = 0f; private var snowTint = 0f; private var stormTint = 0f
-
-    // Shapes that stay the same from frame to frame, so nothing shimmers.
-    private val n = 40
-    private val drift = FloatArray(n + 1) { i -> val u = i / n.toFloat(); (.62f + .2f * sin(u * 7f + 1f) + .14f * sin(u * 17f + 2f) + .06f * rnd.nextFloat()) }
-    private val sheet by lazy { IceSheet(w, h) }
-
-    /** Where the water ends, for the bubbles: the underside of the ice, the surface when that is in view, or nothing. */
-    fun ceiling(): ((Float) -> Float)? = if (iced) ({ x -> sheet.under(x, level(), ice) }) else if (surface > .6f) ({ x -> waterline(x) }) else null
-    val iced get() = ice > .12f
-    fun freezeIn(x: Float, y: Float, r: Float) { if (iced) sheet.freeze(x, y - level(), r) }
-    /** A tap on the ice cracks it. Returns whether it did. */
-    fun tap(x: Float, y: Float): Boolean { if (!iced || y < level() - h * .02f || y > sheet.under(x, level(), ice)) return false; sheet.crack(x, y - level()); return true }
-    private fun level() = -h * .02f + (h * .105f) * surface
-
-    private fun mix(a: Int, b: Int, f: Float): Int { val k = f.coerceIn(0f, 1f); fun ch(s: Int): Int = ((a ushr s and 255) + ((b ushr s and 255) - (a ushr s and 255)) * k).toInt() shl s
-        return ch(24) or ch(16) or ch(8) or ch(0) }
-    private fun fade(c: Int, a: Float) = (c and 0xFFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
-
-    /** The height of the water at [x]: slow waves, and the dents and rings that drops make in it. Ice keeps it still. */
-    private fun waterline(x: Float): Float {
-        val base = level(); val calm = (1f - ice * 3f).coerceAtLeast(0f)
-        var y = base + (sin(x / w * 9f + t * 1.1f) * .0022f + sin(x / w * 21f - t * 1.7f) * .0012f) * h * calm
-        if (calm > .02f) for (q in hits) {
-            val d = abs(x - q.x) / w; val front = q.a * .16f
-            if (d < front + .03f) y += sin((d - front) * 150f) * h * .0055f * q.r * calm * (1f - q.a) * (1f - q.a) * (1f - (abs(d - front) / .05f).coerceAtMost(1f))
-        }
-        return y
-    }
+    /** How frozen it is, how much snow lies, and how far it has turned to rain, snow and storm; each 0 to 1. */
+    var ice = 0f; private set
+    var pile = 0f; private set
+    var rainTint = 0f; private set
+    var snowTint = 0f; private set
+    var stormTint = 0f; private set
 
     fun step(dt: Float, base: String, c: Weather.Conditions?, season: Weather.Season?) {
         t += dt
@@ -230,45 +202,32 @@ class WeatherLayer(private val w: Int, private val h: Int) {
         val cold = BubbleField.coldness()
         val wantIce = if (snow > 0f) cold.coerceAtLeast(.75f) else if (cold > .3f) cold else 0f
         fun to(now: Float, want: Float, secs: Float) = if (!started) want else now + (want - now) * (dt / secs).coerceAtMost(1f)
-        surface = to(surface, if (rain > 0f || snow > 0f || wantIce > 0f || pile > .05f) 1f else 0f, 3f)
         ice = to(ice, wantIce, 6f)
         rainTint = to(rainTint, if (rain > 0f) .45f + rain * .55f else 0f, 4f); snowTint = to(snowTint, if (snow > 0f) .5f + snow * .5f else 0f, 4f); stormTint = to(stormTint, if (c?.storm == true) 1f else 0f, 4f)
         // Snow piles up over a few minutes and is gone quickly in rain or warmth.
         pile = if (!started) (if (snow > 0f) .55f else 0f) else if (snow > 0f) (pile + dt * snow / 240f).coerceAtMost(1f) else (pile - dt * (if (rain > 0f) .05f else if (cold > .3f) .0005f else .02f)).coerceAtLeast(0f)
         started = true
-        if (ice > .02f) sheet.step(dt)
 
-        // rain: over the whole field in Bliss, in the strip of sky above the water in Aqua
-        val floor = if (aqua) h * .085f else h.toFloat()
-        val wantDrops = (rain * (if (aqua) 34 else 170) * scale).toInt()
-        while (drops.size < wantDrops) drops += P(rnd.nextFloat() * w * 1.3f - w * .15f, -rnd.nextFloat() * floor, h * (if (aqua) .5f + rnd.nextFloat() * .25f else 1.1f + rnd.nextFloat() * .5f), h * (if (aqua) .014f + rnd.nextFloat() * .012f else .025f + rnd.nextFloat() * .02f), .35f + rnd.nextFloat() * .35f)
+        // rain, in the air over the field
+        val wantDrops = if (aqua) 0 else (rain * 170 * scale).toInt()
+        while (drops.size < wantDrops) drops += P(rnd.nextFloat() * w * 1.3f - w * .15f, -rnd.nextFloat() * h, h * (1.1f + rnd.nextFloat() * .5f), h * (.025f + rnd.nextFloat() * .02f), .35f + rnd.nextFloat() * .35f)
         while (drops.size > wantDrops) drops.removeAt(drops.lastIndex)
         for (d in drops) {
             d.y += d.v * dt; d.x += wind * d.v * .35f * dt
-            val land = if (aqua) waterline(d.x) else h * (.72f + d.a * .4f)
+            val land = h * (.72f + d.a * .4f)
             if (d.y > land) {
-                if (d.x in 0f..w.toFloat()) {
-                    if (aqua) {
-                        if (hits.size < 26) hits += P(d.x, land, 0f, .6f + rnd.nextFloat() * .7f, 0f)
-                        if (ice < .4f && fizz.size < 90) repeat(1 + rnd.nextInt(3)) { fizz += P(d.x + (rnd.nextFloat() - .5f) * w * .02f, land + h * (.008f + rnd.nextFloat() * .035f), h * (.018f + rnd.nextFloat() * .02f), h * (.0012f + rnd.nextFloat() * .0022f), 1f) }
-                    }
-                    if (splash.size < 70) repeat(2) { splash += P(d.x, land.coerceAtMost(h - 2f), h * (.05f + rnd.nextFloat() * .06f), (rnd.nextFloat() - .5f) * w * .14f, 1f) }
-                }
-                d.y = -d.r - rnd.nextFloat() * floor * .4f; d.x = rnd.nextFloat() * w * 1.3f - w * .15f
+                if (d.x in 0f..w.toFloat() && splash.size < 70) repeat(2) { splash += P(d.x, land.coerceAtMost(h - 2f), h * (.05f + rnd.nextFloat() * .06f), (rnd.nextFloat() - .5f) * w * .08f, 1f) }
+                d.y = -d.r - rnd.nextFloat() * h * .4f; d.x = rnd.nextFloat() * w * 1.3f - w * .15f
             }
         }
-        for (q in hits) q.a += dt * .75f
-        hits.removeAll { it.a >= 1f }
-        for (q in fizz) { q.y -= q.v * dt; q.x += sin(t * 5f + q.v) * w * .01f * dt; q.a -= dt * .45f }
-        fizz.removeAll { it.a <= 0f || it.y < h * .07f * surface }
         for (q in splash) { q.x += q.r * dt; q.y -= q.v * dt; q.v -= h * .42f * dt; q.a -= dt * 2.6f }
         splash.removeAll { it.a <= 0f }
 
-        // snow: likewise
-        val wantFlakes = (snow * (if (aqua) 46 else 140) * scale).toInt()
-        while (flakes.size < wantFlakes) flakes += P(rnd.nextFloat() * w, rnd.nextFloat() * floor, h * (if (aqua) .014f + rnd.nextFloat() * .016f else .05f + rnd.nextFloat() * .06f), h * (.0007f + rnd.nextFloat() * .0016f), rnd.nextFloat() * 6.28f)
+        // snow: likewise; what is near is larger and falls faster
+        val wantFlakes = if (aqua) 0 else (snow * 170 * scale).toInt()
+        while (flakes.size < wantFlakes) flakes += (rnd.nextFloat() * rnd.nextFloat()).let { near -> P(rnd.nextFloat() * w, rnd.nextFloat() * h, h * (.035f + near * .09f), h * (.0009f + near * .0042f), rnd.nextFloat() * 6.28f) }
         while (flakes.size > wantFlakes) flakes.removeAt(flakes.lastIndex)
-        for (f in flakes) { f.y += f.v * dt; f.a += dt; f.x += (sin(f.a) * 12f + wind * 60f) * dt; if (f.y > floor) { f.y = -5f; f.x = rnd.nextFloat() * w }; if (f.x > w) f.x -= w; if (f.x < 0) f.x += w }
+        for (f in flakes) { f.y += f.v * dt; f.a += dt; f.x += (sin(f.a) * 12f + wind * 60f) * dt; if (f.y > h) { f.y = -5f; f.x = rnd.nextFloat() * w }; if (f.x > w) f.x -= w; if (f.x < 0) f.x += w }
 
         // spring petals and autumn leaves, only a few, and not while it pours
         val wantLeaves = if (!aqua && (season == Weather.Season.AUTUMN || season == Weather.Season.SPRING) && rain < .5f && snow < .3f) (9 * scale).toInt().coerceAtLeast(3) else 0
@@ -294,15 +253,8 @@ class WeatherLayer(private val w: Int, private val h: Int) {
         if (base == "super") return
         val aqua = base == "aqua"; val bright = 1f - night * .55f
         // Plain clouds only grey the light.
-        val cloudy = ((c?.cloud ?: 0f) * .3f * (1f - maxOf(rainTint, snowTint))).coerceAtMost(.4f)
+        val cloudy = ((c?.cloud ?: 0f) * .3f * (1f - maxOf(rainTint, snowTint, stormTint))).coerceAtMost(.4f)
         if (cloudy > .01f) wash(cv, Color.argb((cloudy * 255).toInt(), 86, 96, 110), Color.argb((cloudy * 110).toInt(), 86, 96, 110))
-        // Rain: slate above, deep teal below. Snow: the whole picture turns pale and blue. A storm goes dark indigo.
-        if (rainTint > .01f) wash(cv, fade(0x4F6A7C, .62f * rainTint), fade(0x0B2F3C, .5f * rainTint))
-        if (snowTint > .01f) wash(cv, fade(mix(0xDDEBF7, 0x5D7396, night), .55f * snowTint), fade(mix(0x8FB6DC, 0x2A4068, night), .42f * snowTint))
-        // Under ice: cold steel blue, lighter where the ice lets the day in, nearly black in the deep.
-        val iceTint = (ice * 1.4f).coerceAtMost(1f) * (1f - .55f * snowTint)
-        if (aqua && iceTint > .01f) wash(cv, fade(mix(0x8FBEDA, 0x1D3350, night), .6f * iceTint), fade(mix(0x0A2C4C, 0x030A18, night), .62f * iceTint))
-        if (stormTint > .01f) wash(cv, fade(0x17173A, .62f * stormTint), fade(0x0A0A24, .5f * stormTint))
         // season: winter cool, autumn warm, both faint
         when (season) {
             Weather.Season.WINTER -> { paint.color = Color.argb(26, 170, 200, 255); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint) }
@@ -316,11 +268,9 @@ class WeatherLayer(private val w: Int, private val h: Int) {
         }
         if ((c?.fog ?: 0f) > 0f) { paint.color = Color.argb((c!!.fog * 95).toInt(), 220, 225, 230); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint) }
 
-        if (aqua) { if (surface > .02f) drawSurface(cv, c, night, bright) }
-        else {
-            if (pile > .02f) drawGroundSnow(cv, bright)
+        if (!aqua) {
             drawDrops(cv, c, bright)
-            for (f in flakes) { paint.color = Color.argb((225 * bright).toInt(), 250, 252, 255); cv.drawCircle(f.x, f.y, f.r * 1.3f, paint) }
+            for (f in flakes) { val r = f.r * 2.1f; soft.alpha = ((if (f.r > h * .0028f) 165 else 235) * bright).toInt(); box.set(f.x - r, f.y - r, f.x + r, f.y + r); cv.drawBitmap(flake, null, box, soft) }
         }
         // leaves or petals
         if (leaves.isNotEmpty()) {
@@ -331,7 +281,7 @@ class WeatherLayer(private val w: Int, private val h: Int) {
                 cv.drawOval(-l.r, -l.r * .45f * abs(cos(l.a)), l.r, l.r * .45f * abs(cos(l.a)) + 1f, paint); cv.restore()
             }
         }
-        if (flash > 0f) { paint.color = Color.argb((flash * flash * 170).toInt(), 235, 240, 255); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint) }
+        if (flash > 0f && !aqua) { paint.color = Color.argb((flash * flash * 170).toInt(), 235, 240, 255); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint) }
     }
 
     private fun drawDrops(cv: Canvas, c: Weather.Conditions?, bright: Float) {
@@ -342,70 +292,5 @@ class WeatherLayer(private val w: Int, private val h: Int) {
             paint.style = Paint.Style.FILL
         }
         for (q in splash) { paint.color = Color.argb((q.a * 190 * bright).toInt().coerceIn(0, 255), 226, 240, 252); cv.drawCircle(q.x, q.y, h * .0011f, paint) }
-    }
-
-    /** Aqua: the water's surface with the sky above it, and the ice and snow on it. */
-    private fun drawSurface(cv: Canvas, c: Weather.Conditions?, night: Float, bright: Float) {
-        val top = h * .085f * surface; val dark = night * .8f
-        val ys = FloatArray(n + 1) { waterline(w * it / n.toFloat()) }
-        // the sky above the water
-        val high = mix(mix(mix(0xFF6FA6D8.toInt(), 0xFF46586A.toInt(), rainTint), 0xFF9FB4C9.toInt(), snowTint), 0xFF1E2038.toInt(), stormTint); val low = mix(mix(mix(0xFFBFE0F6.toInt(), 0xFF8299AB.toInt(), rainTint), 0xFFE4EDF6.toInt(), snowTint), 0xFF4A4E70.toInt(), stormTint)
-        path.rewind(); path.moveTo(0f, -2f); for (i in 0..n) path.lineTo(w * i / n.toFloat(), ys[i]); path.lineTo(w.toFloat(), -2f); path.close()
-        paint.style = Paint.Style.FILL; paint.color = Color.WHITE
-        paint.shader = LinearGradient(0f, 0f, 0f, top.coerceAtLeast(1f), mix(high, 0xFF060A18.toInt(), dark), mix(low, 0xFF18233F.toInt(), dark), Shader.TileMode.CLAMP)
-        cv.drawPath(path, paint); paint.shader = null
-
-        // light that comes through just under the surface
-        paint.color = Color.WHITE
-        paint.shader = LinearGradient(0f, top * .9f, 0f, top + h * .07f, Color.argb((85 * bright * surface).toInt(), 225, 244, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        path.rewind(); path.moveTo(0f, top + h * .07f); for (i in 0..n) path.lineTo(w * i / n.toFloat(), ys[i]); path.lineTo(w.toFloat(), top + h * .07f); path.close(); cv.drawPath(path, paint); paint.shader = null
-
-        if (ice < .4f) {
-            // rings running outwards on the underside of the surface
-            paint.style = Paint.Style.STROKE
-            for (q in hits) for (k in 0..1) {
-                val r = w * (.012f + q.a * .16f) * (1f - k * .4f); val a = (1f - q.a) * (1f - q.a)
-                paint.strokeWidth = h * .0016f * (1.2f - q.a); paint.color = Color.argb((210 * a * bright).toInt(), 232, 247, 255)
-                cv.drawArc(q.x - r, top + h * .004f - r * .16f, q.x + r, top + h * .004f + r * .2f, 0f, 180f, false, paint)
-            }
-            paint.style = Paint.Style.FILL
-            for (q in fizz) { paint.color = Color.argb((q.a * 170 * bright).toInt().coerceIn(0, 255), 236, 249, 255); cv.drawCircle(q.x, q.y, q.r, paint) }
-        }
-        for (f in flakes) { paint.color = Color.argb((245 * (1f - night * .3f)).toInt(), 255, 255, 255); cv.drawCircle(f.x, f.y, f.r * 1.4f, paint) }
-        if (ice > .02f) sheet.draw(cv, level(), ice, night)
-        // the surface line itself: bright where the light catches it
-        paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
-        path.rewind(); for (i in 0..n) if (i == 0) path.moveTo(0f, ys[0]) else path.lineTo(w * i / n.toFloat(), ys[i])
-        if (ice < .3f) {
-            paint.strokeWidth = h * .0045f; paint.color = Color.argb((80 * bright * (1f - ice * 3f)).toInt(), 190, 226, 246); cv.drawPath(path, paint)
-            paint.strokeWidth = h * .0016f; paint.color = Color.argb((235 * bright * (1f - ice * 3f)).toInt(), 244, 252, 255); cv.drawPath(path, paint)
-        }
-        paint.style = Paint.Style.FILL
-        if (pile > .02f) drawPile(cv, ys, bright)
-        drawDrops(cv, c, bright)
-    }
-
-    /** Snow lying on the ice, in soft drifts. */
-    private fun drawPile(cv: Canvas, ys: FloatArray, bright: Float) {
-        val deep = h * .034f * pile; fun up(i: Int) = ys[i] - deep * drift[i]
-        path.rewind(); path.moveTo(0f, ys[0] + h * .003f); path.lineTo(0f, up(0))
-        for (i in 0 until n) { val x0 = w * i / n.toFloat(); val x1 = w * (i + 1) / n.toFloat(); path.quadTo(x0, up(i), (x0 + x1) / 2f, (up(i) + up(i + 1)) / 2f) }
-        path.lineTo(w.toFloat(), up(n)); path.lineTo(w.toFloat(), ys[n] + h * .003f); path.close()
-        val b = (255 * (.45f + .55f * bright)).toInt()
-        paint.color = Color.WHITE
-        paint.shader = LinearGradient(0f, ys[n / 2] - deep, 0f, ys[n / 2], Color.rgb(b, b, b), Color.rgb((b * .8f).toInt(), (b * .88f).toInt(), (b * .98f).toInt()), Shader.TileMode.CLAMP)
-        cv.drawPath(path, paint); paint.shader = null
-    }
-
-    /** Bliss: snow covering the ground, thin at the horizon and deep in front. */
-    private fun drawGroundSnow(cv: Canvas, bright: Float) {
-        val b = (255 * (.4f + .6f * bright)).toInt()
-        paint.color = Color.WHITE
-        paint.shader = LinearGradient(0f, h * .6f, 0f, h.toFloat(), Color.argb(0, b, b, b), Color.argb((215 * pile).toInt(), b, b, b), Shader.TileMode.CLAMP); cv.drawRect(0f, h * .6f, w.toFloat(), h.toFloat(), paint); paint.shader = null
-        for (layer in 0..1) {
-            val y0 = h * (1f - (if (layer == 0) .15f else .085f) * pile)
-            path.rewind(); path.moveTo(0f, h.toFloat()); for (i in 0..n) path.lineTo(w * i / n.toFloat(), y0 - h * .035f * pile * drift[if (layer == 0) i else n - i]); path.lineTo(w.toFloat(), h.toFloat()); path.close()
-            paint.shader = LinearGradient(0f, y0 - h * .03f, 0f, h.toFloat(), Color.rgb(b, b, b), Color.rgb((b * .78f).toInt(), (b * .86f).toInt(), (b * .97f).toInt()), Shader.TileMode.CLAMP); cv.drawPath(path, paint); paint.shader = null
-        }
     }
 }

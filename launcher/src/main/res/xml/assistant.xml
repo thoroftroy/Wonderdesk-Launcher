@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android demands a recognitionService. Ours has no intent filter in the manifest, so it can never become the phone's speech recogniser. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="dev.wonderdesk.launcher.AssistantSessionService" android:recognitionService="dev.wonderdesk.launcher.NoSpeechService" android:supportsAssist="true" android:supportsLaunchVoiceAssistFromKeyguard="false" />

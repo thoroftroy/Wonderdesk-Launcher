@@ -22,4 +22,17 @@ afterEvaluate {
     tasks.named("assembleDebug") { finalizedBy("collectRootApk") }
 }
 
+android {
+    // The installable debug APK is R8-optimized. Instrumentation needs the unstripped Kotlin/Compose APIs that AndroidX Test calls across APKs.
+    buildTypes {
+        create("regression") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            isMinifyEnabled = false
+            matchingFallbacks += "debug"
+        }
+    }
+    testBuildType = "regression"
+}
+
 dependencies { testImplementation("junit:junit:4.13.2") }

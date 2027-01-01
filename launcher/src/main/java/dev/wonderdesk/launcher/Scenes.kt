@@ -86,11 +86,11 @@ data class SceneConfig(
 
 /** What is going on around the scene right now. */
 class Env(var hour: Float, var battery: Int, var charging: Boolean) {
-    /** Set by the weather when the water's surface is in view; see [BubbleField.ceiling]. */
-    var ceiling: ((Float) -> Float)? = null; var iced = false; var onFreeze: ((Float, Float, Float) -> Unit)? = null
+    /** The weather, for the scenes to take their colours and shapes from: */
+    var weather: WeatherLayer? = null
 }
 
-private fun blend(a: Int, b: Int, f: Float): Int {
+internal fun blend(a: Int, b: Int, f: Float): Int {
     val t = f.coerceIn(0f, 1f)
     return Color.argb((Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).toInt(), (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
         (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(), (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
@@ -165,7 +165,7 @@ abstract class Scene(val w: Int, val h: Int, seed: Long) {
 }
 
 /** A soft round glow, painted once and then scaled, tinted and faded for free every frame. */
-private fun glowSprite(n: Int, vararg stops: Int): Bitmap {
+internal fun glowSprite(n: Int, vararg stops: Int): Bitmap {
     val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = RadialGradient(n / 2f, n / 2f, n / 2f, stops, null, Shader.TileMode.CLAMP) }
     Canvas(b).drawCircle(n / 2f, n / 2f, n / 2f, p)
@@ -190,7 +190,9 @@ private fun hsv(a: Int, hue: Float, s: Float, v: Float) = Color.HSVToColor(a, fl
  * pale moonbeam, and plankton that glows teal. Now and then a cloud drifts over and the light dims for a few seconds.
  * Bubbles you can pop, drifting specks and the odd fish, as before.
  */
-class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
+class AquaScene(w: Int, h: Int, now: Boolean = false) : Scene(w, h, 3) {
+    /** The surface in the rain, or the ice, above everything. */
+    private val overhead = Overhead(w, h, now)
     private val field = BubbleField(w, h, count = 30, seed = 11, popping = true)
     private class Fish(var x: Float, val y: Float, val size: Float, val dir: Int)
     private val fish = ArrayList<Fish>()
@@ -223,6 +225,7 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
     private var cloudAt = -1f
     private var cloudLen = 12f
     private var lastHour = 12f
+    private var waterTime = 0f
     private var filterKey = 0
     private var moteKey = 0
 
@@ -240,27 +243,46 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
         super.step(dt, env, cfg)
         lastHour = env.hour
         field.cold += (BubbleField.coldness() - field.cold) * (dt * .5f).coerceAtMost(1f)
-        field.ceiling = env.ceiling; field.iced = env.iced; field.onFreeze = env.onFreeze
+        val wx = env.weather; val ice = wx?.ice ?: 0f; val rain = (wx?.rainTint ?: 0f) * (1f - ice)
+        waterTime += dt * (1f - ice * .8f)
+        overhead.step(dt, ice, wx?.pile ?: 0f, rain, if (wx == null) 0f else wx.snowTint, wx?.lowPower == true)
+        field.frost = ice; field.iced = ice > .3f
+        field.ceiling = if (ice > .3f || rain > .3f) overhead::meets else null
+        field.onFreeze = overhead::freeze; field.onSurface = { x, y, near -> overhead.ring(x, y, .35f + .5f * near) }
         field.step(dt)
         scheduleEvents(dt, cfg, false) { val left = rnd.nextBoolean(); val f = Fish(if (left) -m * .1f else w + m * .1f, h * (.3f + rnd.nextFloat() * .4f), m * (.012f + rnd.nextFloat() * .01f), if (left) 1 else -1); fish.add(f); fishDir[f] = f.dir }
         val it = fish.iterator()
         while (it.hasNext()) { val f = it.next(); f.x += (fishDir[f] ?: 1) * m * .09f * dt; if (f.x < -m * .2f || f.x > w + m * .2f) { it.remove(); fishDir.remove(f) } }
         val night = nightness(env.hour)
         // Plankton drifts more lazily at night.
-        for (s in motes) { s[1] -= s[4] * dt * (1f - night * .5f); s[0] += sin(time * .4f + s[3]) * m * .004f * dt * 8; if (s[1] < (env.ceiling?.invoke(s[0]) ?: -10f)) { s[1] = h + 10f; s[0] = rnd.nextFloat() * w } }
+        for (s in motes) { s[1] -= s[4] * dt * (1f - night * .5f) * (1f - field.cold * .8f); s[0] += sin(waterTime * .4f + s[3]) * m * .004f * dt * (8f - field.cold * 7f); if (s[1] < (field.ceiling?.invoke(s[0], .1f) ?: -10f)) { s[1] = h + 10f; s[0] = rnd.nextFloat() * w } }
         if (cloudAt >= 0f) { cloudAt += dt / cloudLen; if (cloudAt >= 1f) cloudAt = -1f }
         else { nextCloud -= dt; if (nextCloud <= 0f) { cloudAt = 0f; cloudLen = 9f + rnd.nextFloat() * 10f; nextCloud = 40f + rnd.nextFloat() * 70f } }
     }
 
-    override fun tap(x: Float, y: Float) { field.popAt(x, y) }
+    override fun tap(x: Float, y: Float) { if (!field.popAt(x, y)) overhead.tap(x, y) }
 
-    private fun water(hour: Float): Bitmap {
-        val key = "%.1f".format(hour)
+    /** The water under each kind of weather, by day and by night: surface, middle, deep. */
+    private val polarWater = intArrayOf(0xFF9ADAE8.toInt(), 0xFF2A83A3.toInt(), 0xFF04263D.toInt()) to intArrayOf(0xFF1B4C68.toInt(), 0xFF0A2C44.toInt(), 0xFF010A14.toInt())
+    private val snowWater = intArrayOf(0xFFDDE7F2.toInt(), 0xFF7C9FC3.toInt(), 0xFF24446C.toInt()) to intArrayOf(0xFF3A4F73.toInt(), 0xFF1A2C4E.toInt(), 0xFF060E22.toInt())
+    private val rainWater = intArrayOf(0xFF8BA6A8.toInt(), 0xFF3A666D.toInt(), 0xFF0D2830.toInt()) to intArrayOf(0xFF26393F.toInt(), 0xFF11232A.toInt(), 0xFF030B0F.toInt())
+    private val stormWater = intArrayOf(0xFF5A6384.toInt(), 0xFF2B3258.toInt(), 0xFF0A0D24.toInt()) to intArrayOf(0xFF1E2138.toInt(), 0xFF101229.toInt(), 0xFF03040D.toInt())
+    private fun waterColor(hour: Float, i: Int, wx: WeatherLayer?): Int {
+        val fair = AQUA_WATER.at(hour, i); if (wx == null) return fair
+        val n = nightness(hour); fun of(q: Pair<IntArray, IntArray>) = blend(q.first[i], q.second[i], n)
+        // A little of the hour's own colour stays, so a frozen dawn is still a dawn.
+        val keep = if (i == 0) .22f else .12f
+        var c = blend(fair, blend(of(polarWater), fair, keep), (wx.ice * 1.6f).coerceAtMost(1f))
+        c = blend(c, of(rainWater), wx.rainTint * (1f - wx.ice) * .95f); c = blend(c, of(snowWater), wx.snowTint * .9f); return blend(c, of(stormWater), wx.stormTint * .9f)
+    }
+
+    private fun water(hour: Float, wx: WeatherLayer?): Bitmap {
+        val key = "%.1f".format(hour) + if (wx == null) "" else ":${(wx.ice * 24).toInt()}:${(wx.rainTint * 24).toInt()}:${(wx.snowTint * 24).toInt()}:${(wx.stormTint * 24).toInt()}"
         if (bg == null || key != bgKey) {
             val b = bg ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
             val night = nightness(hour)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            p.shader = LinearGradient(0f, 0f, w * .12f, h.toFloat(), intArrayOf(AQUA_WATER.at(hour, 0), AQUA_WATER.at(hour, 1), AQUA_WATER.at(hour, 2)), floatArrayOf(0f, .42f, 1f), Shader.TileMode.CLAMP)
+            p.shader = LinearGradient(0f, 0f, w * .12f, h.toFloat(), IntArray(3) { waterColor(hour, it, wx) }, floatArrayOf(0f, .42f, 1f), Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
             // The deep gets properly dark at night, a little dark by day.
             p.shader = LinearGradient(0f, h * .45f, 0f, h.toFloat(), Color.TRANSPARENT, blend(0x66000A1C, 0xD0000208.toInt(), night), Shader.TileMode.CLAMP); c.drawRect(0f, h * .45f, w.toFloat(), h.toFloat(), p)
@@ -283,33 +305,36 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
         val height = sunHeight(hour); val side = sunSide(hour)
         // A cloud dims the light smoothly in and out as it passes.
         val cloud = if (cloudAt >= 0f) 1f - .62f * sin(PI.toFloat() * cloudAt).let { it * it } * day else 1f
-        val rayColor = AQUA_RAYS.at(hour, 0)
-        c.drawBitmap(water(hour), 0f, 0f, null)
+        val wx = env.weather; val frost = (wx?.ice ?: 0f).let { (it * 1.5f).coerceAtMost(1f) }; val rain = (wx?.rainTint ?: 0f) * (1f - frost); val snowy = wx?.snowTint ?: 0f
+        /** How much direct light is left: none under rain clouds, little in falling snow. */
+        val sun = (1f - .93f * rain) * (1f - .7f * snowy)
+        val rayColor = blend(AQUA_RAYS.at(hour, 0), 0xFFDDF6FF.toInt(), frost * .6f)
+        c.drawBitmap(water(hour, wx), 0f, 0f, null)
 
         // The sun's (or by night the moon's) glow seen through the surface.
         src.set(0, 0, sunSprite.width, sunSprite.height)
         if (day > .02f) {
             val sx = w * (.5f + .44f * side); val r = m * (.38f + .42f * height)
-            glowPaint.colorFilter = tintFilter(rayColor); glowPaint.alpha = (day * cloud * (105f + 35f * height)).toInt().coerceIn(0, 255)
+            glowPaint.colorFilter = tintFilter(rayColor); glowPaint.alpha = (day * cloud * sun * (105f + 35f * height)).toInt().coerceIn(0, 255)
             dst.set(sx - r, -r * .9f, sx + r, r * .55f); c.drawBitmap(sunSprite, src, dst, glowPaint)
         }
         if (night > .02f) {
             val mx = w * (.5f + .38f * moonSide(hour)); val r = m * .07f
             // The moon wobbles with the surface ripples, a bright smudge rather than a crisp disc.
             val wob = sin(time * 1.3f) * r * .18f
-            glowPaint.colorFilter = tintFilter(0xFFDDE8FF.toInt()); glowPaint.alpha = (night * 235f).toInt()
+            glowPaint.colorFilter = tintFilter(0xFFDDE8FF.toInt()); glowPaint.alpha = (night * sun * (1f - .55f * frost) * 235f).toInt()
             dst.set(mx - r * 1.3f + wob, m * .012f, mx + r * 1.3f - wob, m * .012f + r * 1.1f); c.drawBitmap(sunSprite, src, dst, glowPaint)
-            glowPaint.alpha = (night * 70f).toInt(); dst.set(mx - r * 5f, -r * 3f, mx + r * 5f, r * 4f); c.drawBitmap(sunSprite, src, dst, glowPaint)
+            glowPaint.alpha = (night * sun * 70f).toInt(); dst.set(mx - r * 5f, -r * 3f, mx + r * 5f, r * 4f); c.drawBitmap(sunSprite, src, dst, glowPaint)
         }
 
         // Ripples of light: strong at noon, softer at the ends of the day, a faint silver shimmer under the moon.
-        val causticStrength = (day * (.45f + .55f * height) * cloud + night * .16f).coerceIn(0f, 1f)
+        val causticStrength = (day * (.45f + .55f * height) * cloud + night * .16f).coerceIn(0f, 1f) * (1f - frost) * (1f - rain)
         val cKey = if (night > .5f) 1 else 0
         if (cKey != filterKey) { filterKey = cKey; causticPaint.colorFilter = if (cKey == 1) tintFilter(0xFFB8CCFF.toInt()) else null }
         val reach = h * (.62f + .18f * height)
         for (layer in 0..1) {
             val sc = m * (if (layer == 0) .0016f else .0023f)
-            mat.reset(); mat.setScale(sc, sc); mat.postTranslate(time * m * (if (layer == 0) .012f else -.016f), time * m * (if (layer == 0) .008f else .01f))
+            mat.reset(); mat.setScale(sc, sc); mat.postTranslate(waterTime * m * (if (layer == 0) .012f else -.016f), waterTime * m * (if (layer == 0) .008f else .01f))
             val sh = if (layer == 0) causticA else causticB
             sh.setLocalMatrix(mat); causticPaint.shader = sh
             // Stacked strips fading downwards. They must meet exactly on whole pixels: overlapping them even by one pixel draws that
@@ -325,17 +350,18 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
             }
         }
         causticPaint.shader = null
+        overhead.draw(c, if (night > .5f) 0xFFBCD0FF.toInt() else rayColor, night, if (night > .5f) w * (.5f + .38f * moonSide(hour)) else w * (.5f + .44f * side), wx?.flash ?: 0f)
 
         // Light shafts. They lean away from the sun (long and slanted when it is low, short and straight at noon), take its colour,
         // and are gone at night except for one pale moonbeam.
         src.set(0, 0, beamSprite.width, beamSprite.height)
         val lean = side * 30f
-        val rays = (day * (.38f + .62f * kotlin.math.sqrt(height)) * cloud).coerceIn(0f, 1f)
+        val rays = (day * (.38f + .62f * kotlin.math.sqrt(height)) * cloud).coerceIn(0f, 1f) * (1f - frost * .25f) * sun
         rayPaint.colorFilter = tintFilter(rayColor)
         if (rays > .01f) for (bm in beams) {
-            val x = w * bm.x + sin(time * .07f * bm.sp + bm.ph) * w * .06f - side * w * .08f
+            val x = w * bm.x + sin(waterTime * .07f * bm.sp + bm.ph) * w * .06f - side * w * .08f
             val a = (.4f + .6f * (sin(time * .22f * bm.sp + bm.ph) * .5f + .5f)) * rays * bm.str * (.3f + .08f * height)
-            val bw = w * bm.wd * (1.7f - .5f * height)
+            val bw = w * bm.wd * (1.7f - .5f * height) * (1f - frost * .55f)
             val len = h * (1.25f - .3f * height)
             c.save(); c.translate(x, -m * .03f); c.rotate(lean + sin(time * .1f * bm.sp + bm.ph * 1.7f) * 5f)
             dst.set(-bw / 2f, 0f, bw / 2f, len); rayPaint.alpha = (a * 255).toInt().coerceIn(0, 255)
@@ -346,18 +372,18 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
             rayPaint.colorFilter = tintFilter(0xFFC8D8FF.toInt())
             val bw = w * .22f
             c.save(); c.translate(mx, 0f); c.rotate(moonSide(hour) * -18f + sin(time * .12f) * 3f)
-            dst.set(-bw / 2f, 0f, bw / 2f, h * .9f); rayPaint.alpha = ((night - .5f) * 2f * 70f * (.75f + .25f * sin(time * .3f))).toInt().coerceIn(0, 255)
+            dst.set(-bw / 2f, 0f, bw / 2f, h * .9f); rayPaint.alpha = ((night - .5f) * 2f * 70f * sun * (.75f + .25f * sin(time * .3f))).toInt().coerceIn(0, 255)
             c.drawBitmap(beamSprite, src, dst, rayPaint); c.restore()
         }
 
         // Drifting specks by day; at night the plankton glows teal and pulses.
-        val mKey = if (night > .45f) 1 else 0
-        if (mKey != moteKey) { moteKey = mKey; motePaint.colorFilter = if (mKey == 1) tintFilter(0xFF4DFFD6.toInt()) else tintFilter(0xFFE6F8FF.toInt()) }
+        val mKey = if (frost > .5f) 2 else if (night > .45f) 1 else 0
+        if (mKey != moteKey) { moteKey = mKey; motePaint.colorFilter = tintFilter(if (mKey == 1) 0xFF4DFFD6.toInt() else 0xFFE6F8FF.toInt()) }
         val sp = android.graphics.Rect(0, 0, moteSprite.width, moteSprite.height)
         for (s in motes) {
             val glow = sin(time * (1.3f - night * .7f) + s[3]) * .5f + .5f
-            val r = s[2] * (3f + night * 2.2f * glow)
-            motePaint.alpha = (((.3f + .7f * glow) * 140f * (day * .9f + .2f)) + night * 120f * glow * glow).toInt().coerceIn(0, 255)
+            val r = s[2] * (3f + night * 2.2f * glow) * (1f - frost * .65f) * (1f - rain * .6f)
+            motePaint.alpha = ((((.3f + .7f * glow) * 140f * (day * .9f + .2f)) + night * 120f * glow * glow) * (1f - frost * .65f) * (1f - rain * .5f)).toInt().coerceIn(0, 255)
             dst.set(s[0] - r, s[1] - r, s[0] + r, s[1] + r); c.drawBitmap(moteSprite, sp, dst, motePaint)
         }
         fishPaint.color = Color.argb((60 * (1f - night * .5f)).toInt(), 0, 20, 40)
@@ -368,6 +394,7 @@ class AquaScene(w: Int, h: Int) : Scene(w, h, 3) {
             c.drawPath(Path().apply { moveTo(-f.size * 1.8f, 0f); lineTo(-f.size * 3.1f, -f.size); lineTo(-f.size * 3.1f, f.size); close() }, fishPaint); c.restore()
         }
         field.draw(c)
+        overhead.drawFerns(c, night)
         // A passing cloud also leaves a soft shadow on the water.
         if (cloud < .99f) { shade.color = Color.argb(((1f - cloud) * 70f).toInt(), 0, 10, 30); c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), shade) }
     }
@@ -434,6 +461,23 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
     private val addPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = ADD_MODE }
     private val cloudPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val horizon = h * .60f
+    // The weather of this frame: how closed the sky is, and how white the ground (frost first, then lying snow).
+    private var wx: WeatherLayer? = null
+    private val closed get() = wx?.let { maxOf(it.rainTint, it.snowTint, it.stormTint) } ?: 0f
+    private val white get() = wx?.let { maxOf((it.pile * 1.9f).coerceAtMost(1f), it.ice * .72f) } ?: 0f
+    /** The sky at this hour under this weather. By night every kind of cloud is dark. */
+    private fun sky(hr: Float, i: Int): Int {
+        val n = nightness(hr); val q = wx ?: return SKY.at(hr, i); fun of(top: Int, low: Int) = blend(if (i == 0) top else low, if (i == 0) 0xFF0A0F1E.toInt() else 0xFF1A2236.toInt(), n * .88f)
+        var c = blend(SKY.at(hr, i), of(0xFF7FB4DC.toInt(), 0xFFE3F0F8.toInt()), q.ice * .55f * (1f - n))
+        c = blend(c, of(0xFF5F7080.toInt(), 0xFFA3B1BA.toInt()), q.rainTint * .92f); c = blend(c, of(0xFFA9B8CA.toInt(), 0xFFE2E9F0.toInt()), q.snowTint * .92f)
+        return blend(c, of(0xFF262B42.toInt(), 0xFF59617C.toInt()), q.stormTint * .92f)
+    }
+    private fun grass(hr: Float, i: Int): Int {
+        val n = nightness(hr); val q = wx ?: return GRASS.at(hr, i)
+        val wet = blend(GRASS.at(hr, i), 0xFF2F4A3A.toInt(), closed * (1f - white) * .42f * (1f - n))
+        return blend(wet, blend(blend(if (i == 0) 0xFFD5E3F0.toInt() else 0xFFF4F9FE.toInt(), sky(hr, 1), .05f), 0xFF26365A.toInt(), n * .78f), (white * 1.15f).coerceAtMost(1f) * (if (q.pile > .1f) .98f else .9f))
+    }
+    private val sparkles = List(46) { floatArrayOf(rnd.nextFloat() * w, rnd.nextFloat(), rnd.nextFloat() * 6.28f, .6f + rnd.nextFloat() * 1.6f) }
     private val src = android.graphics.Rect(); private val dst = RectF()
 
     // Hills: each is a smooth curve; the nearest carries the grass.
@@ -462,17 +506,17 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
     private var rainbow = 0f
 
     override fun step(dt: Float, env: Env, cfg: SceneConfig) {
-        super.step(dt, env, cfg)
+        super.step(dt, env, cfg); wx = env.weather
         for (c in clouds) { c.x += c.speed * dt; if (c.x - c.size * 1.2f > w) c.x = -c.size * 1.2f }
-        val day = nightness(env.hour) < .4f
+        val day = nightness(env.hour) < .4f && closed < .3f
         scheduleEvents(dt, cfg, nightness(env.hour) > .6f) {
-            if (day) { if (rnd.nextInt(3) == 0) rainbow = 1f else { val n = 3 + rnd.nextInt(4); val y0 = h * (.12f + rnd.nextFloat() * .25f); val sp = m * (.05f + rnd.nextFloat() * .03f)
+            if (day) { if (rnd.nextInt(3) == 0 && white < .1f) rainbow = 1f else { val n = 3 + rnd.nextInt(4); val y0 = h * (.12f + rnd.nextFloat() * .25f); val sp = m * (.05f + rnd.nextFloat() * .03f)
                 repeat(n) { i -> birds += Bird(-m * (.04f + i * .035f), y0 + (i % 2 * 2 - 1) * m * .012f * i, sp, m * (.008f + rnd.nextFloat() * .003f), rnd.nextFloat() * 6.28f) } } }
         }
         if (rainbow > 0f) rainbow = (rainbow - dt / 40f).coerceAtLeast(0f)
         val bi = birds.iterator(); while (bi.hasNext()) { val b = bi.next(); b.x += b.speed * dt; if (b.x > w + m * .1f) bi.remove() }
         // a few dandelion seeds always drifting by on a sunny day
-        if (day && seeds.size < 7 && rnd.nextFloat() < dt * .8f) seeds.add(floatArrayOf(-m * .02f, h * (.45f + rnd.nextFloat() * .3f), m * (.03f + rnd.nextFloat() * .03f), -m * (.004f + rnd.nextFloat() * .01f), 1f).also { it[4] = 2.2f })
+        if (day && white < .1f && seeds.size < 7 && rnd.nextFloat() < dt * .8f) seeds.add(floatArrayOf(-m * .02f, h * (.45f + rnd.nextFloat() * .3f), m * (.03f + rnd.nextFloat() * .03f), -m * (.004f + rnd.nextFloat() * .01f), 1f).also { it[4] = 2.2f })
         val wi = waves.iterator(); while (wi.hasNext()) { val x = wi.next(); x.age += dt; if (x.age > 2.4f) wi.remove() }
         val it = seeds.iterator(); while (it.hasNext()) { val s = it.next(); s[0] += s[2] * dt; s[1] += s[3] * dt + sin(time * 2f + s[0] * .01f) * m * .004f * dt * 10; s[4] -= dt / 5f; if (s[4] <= 0f || s[0] > w + 20f) it.remove() }
     }
@@ -484,12 +528,13 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
 
     /** The hills, shaded, with haze between them. Only redrawn when the hour moves on. */
     private fun ground(hr: Float, night: Float): Bitmap {
-        val key = "%.1f".format(hr)
+        val key = "%.1f".format(hr) + ":${(white * 24).toInt()}:${(closed * 16).toInt()}:${((wx?.stormTint ?: 0f) * 8).toInt()}"
         if (ground == null || key != groundKey) {
             val b = ground ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); b.eraseColor(Color.TRANSPARENT)
             val c = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            val far = GRASS.at(hr, 0); val near = GRASS.at(hr, 1); val haze = blend(SKY.at(hr, 1), 0xFFFFFFFF.toInt(), .25f * (1f - night))
+            val far = grass(hr, 0); val near = grass(hr, 1); val haze = blend(sky(hr, 1), 0xFFFFFFFF.toInt(), .25f * (1f - night))
             val warm = (1f - abs(hr - 6.8f).coerceAtMost(1.5f) / 1.5f).coerceAtLeast(1f - abs(hr - 18.5f).coerceAtMost(1.7f) / 1.7f)
+            val open = 1f - closed * .85f
             val sunSide = if (hr < 12.3f) .2f else .8f      // which side of the field catches the light
             hills.forEachIndexed { i, hl ->
                 val path = Path(); val step = (w / 60f).coerceAtLeast(2f)
@@ -501,16 +546,16 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
                 val topC = blend(blend(far, near, depth * .8f), haze, hz); val botC = blend(blend(near, 0xFF000000.toInt(), .22f * depth), haze, hz * .55f)
                 p.shader = LinearGradient(0f, h * (hl.base - .05f), 0f, h * (hl.base + .16f), topC, botC, Shader.TileMode.CLAMP); c.drawPath(path, p)
                 // light falling across the slope from the sun's side
-                p.shader = LinearGradient(w * sunSide - w * .6f, 0f, w * sunSide + w * .6f, 0f, intArrayOf(Color.argb((70 * (1f - night)).toInt(), 255, 240, 190 - (warm * 80).toInt()), Color.TRANSPARENT, Color.argb(40, 0, 20, 30)), null, Shader.TileMode.CLAMP)
+                p.shader = LinearGradient(w * sunSide - w * .6f, 0f, w * sunSide + w * .6f, 0f, intArrayOf(Color.argb((70 * (1f - night) * open).toInt(), 255, 240, 190 - (warm * 80).toInt()), Color.TRANSPARENT, Color.argb((40 - 14 * white).toInt(), 0, (20 + 20 * white).toInt(), (30 + 50 * white).toInt())), null, Shader.TileMode.CLAMP)
                 p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP); c.drawPath(path, p); p.xfermode = null
                 // a bright rim along the crest where the sun grazes it
                 p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = m * .0022f * (1f + depth)
-                p.color = Color.argb(((1f - night) * (45 + 80 * warm) * (.5f + .5f * depth)).toInt().coerceIn(0, 255), 255, 245, 200); c.drawPath(path, p); p.style = Paint.Style.FILL
+                p.color = Color.argb(((1f - night) * open * (45 + 80 * warm) * (.5f + .5f * depth)).toInt().coerceIn(0, 255), 255, 245, 200); c.drawPath(path, p); p.style = Paint.Style.FILL
             }
             // warm bloom in the haze right at the horizon
-            p.shader = LinearGradient(0f, horizon - h * .06f, 0f, horizon + h * .05f, Color.TRANSPARENT, Color.argb((warm * 90 + 25 * (1f - night)).toInt(), 255, 200, 140), Shader.TileMode.CLAMP)
+            p.shader = LinearGradient(0f, horizon - h * .06f, 0f, horizon + h * .05f, Color.TRANSPARENT, Color.argb(((warm * 90 + 25 * (1f - night)) * open).toInt(), 255, 200, 140), Shader.TileMode.CLAMP)
             p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP); c.drawRect(0f, horizon - h * .06f, w.toFloat(), horizon + h * .05f, p)
-            p.shader = LinearGradient(0f, h * .88f, 0f, h.toFloat(), Color.TRANSPARENT, 0x66000000, Shader.TileMode.CLAMP); c.drawRect(0f, h * .88f, w.toFloat(), h.toFloat(), p)
+            p.shader = LinearGradient(0f, h * .88f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb((102 * (1f - white * .7f)).toInt(), 0, 8, 24), Shader.TileMode.CLAMP); c.drawRect(0f, h * .88f, w.toFloat(), h.toFloat(), p)
             p.xfermode = null; p.shader = null
             ground = b; groundKey = key
         }
@@ -518,12 +563,12 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
     }
 
     override fun draw(c: Canvas, env: Env, cfg: SceneConfig) {
-        val hr = env.hour; val night = nightness(hr)
+        val hr = env.hour; val night = nightness(hr); wx = env.weather; val open = 1f - closed * .96f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         // sky, brighter and hazier toward the horizon
-        p.shader = LinearGradient(0f, 0f, 0f, horizon + h * .04f, intArrayOf(SKY.at(hr, 0), SKY.at(hr, 1), blend(SKY.at(hr, 1), 0xFFFFFFFF.toInt(), .35f * (1f - night))), floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, 0f, 0f, horizon + h * .04f, intArrayOf(sky(hr, 0), sky(hr, 1), blend(sky(hr, 1), 0xFFFFFFFF.toInt(), .35f * (1f - night))), floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), horizon + h * .05f, p); p.shader = null
-        if (night > .15f) for (s in stars) { p.color = Color.argb((255 * night * (.45f + .55f * sin(time * 1.4f + s[3]))).toInt().coerceIn(0, 255), 255, 255, 255); c.drawCircle(s[0], s[1], s[2], p) }
+        if (night > .15f && open > .1f) for (s in stars) { p.color = Color.argb((255 * night * open * (.45f + .55f * sin(time * 1.4f + s[3]))).toInt().coerceIn(0, 255), 255, 255, 255); c.drawCircle(s[0], s[1], s[2], p) }
         drawStreaks(c)
         fun arc(f: Float): Pair<Float, Float> = (w * (.08f + .84f * f)) to (horizon - sin(PI.toFloat() * f) * h * .5f + h * .03f)
         val sunF = (hr - 6f) / 12.7f
@@ -533,18 +578,18 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
             // wide bloom, then a tighter one, then the disc
             for ((k, a) in listOf(.30f to 70, .13f to 130)) {
                 val gr = m * (k + .06f * low); dst.set(sx - gr, sy - gr, sx + gr, sy + gr); src.set(0, 0, glow.width, glow.height)
-                addPaint.alpha = a; addPaint.colorFilter = android.graphics.PorterDuffColorFilter(blend(0xFFFFF4C8.toInt(), 0xFFFF8A4B.toInt(), low), android.graphics.PorterDuff.Mode.MULTIPLY)
+                addPaint.alpha = (a * open).toInt(); addPaint.colorFilter = android.graphics.PorterDuffColorFilter(blend(0xFFFFF4C8.toInt(), 0xFFFF8A4B.toInt(), low), android.graphics.PorterDuff.Mode.MULTIPLY)
                 c.drawBitmap(glow, src, dst, addPaint)
             }
             addPaint.colorFilter = null
-            p.color = blend(0xFFFFFBE8.toInt(), 0xFFFFC27A.toInt(), low); c.drawCircle(sx, sy, m * .028f, p)
+            p.color = blend(0xFFFFFBE8.toInt(), 0xFFFFC27A.toInt(), low); p.alpha = (255 * open).toInt(); c.drawCircle(sx, sy, m * .028f, p)
         }
         val moonF = (((hr + 24f - 18f) % 24f)) / 12f
-        if (moonF in 0f..1f) {
+        if (moonF in 0f..1f && open > .5f) {
             val (mx, my) = arc(moonF)
             src.set(0, 0, glow.width, glow.height); dst.set(mx - m * .2f, my - m * .2f, mx + m * .2f, my + m * .2f); addPaint.alpha = 100; c.drawBitmap(glow, src, dst, addPaint)
             p.color = 0xFFF2F5FF.toInt(); c.drawCircle(mx, my, m * .03f, p)
-            p.color = blend(SKY.at(hr, 0), SKY.at(hr, 1), .3f); c.drawCircle(mx + m * .012f, my - m * .006f, m * .026f, p)
+            p.color = blend(sky(hr, 0), sky(hr, 1), .3f); c.drawCircle(mx + m * .012f, my - m * .006f, m * .026f, p)
         }
         if (rainbow > 0f) {
             val a = (min(1f, rainbow * 3f) * min(1f, (1f - rainbow) * 6f + .3f) * 90).toInt()
@@ -553,13 +598,17 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
         }
         // clouds in two layers: small slow ones in the distance, larger faster ones nearer, lit by the time of day
         val dusk = (1f - abs(hr - 18.3f).coerceAtMost(1.6f) / 1.6f).coerceAtLeast(1f - abs(hr - 6.6f).coerceAtMost(1.4f) / 1.4f) * .85f
-        val cloudCol = blend(blend(0xFFFFFFFF.toInt(), 0xFFFFC9A8.toInt(), dusk), 0xFF3A4670.toInt(), night)
+        val q = wx
+        val heavy = blend(blend(blend(0xFFFFFFFF.toInt(), 0xFF8D99A4.toInt(), q?.rainTint ?: 0f), 0xFFE4EAF1.toInt(), q?.snowTint ?: 0f), 0xFF4B5270.toInt(), q?.stormTint ?: 0f)
+        val cloudCol = blend(blend(heavy, 0xFFFFC9A8.toInt(), dusk * open), 0xFF3A4670.toInt(), night)
         for (layer in 0..1) {
-            cloudPaint.colorFilter = android.graphics.PorterDuffColorFilter(blend(cloudCol, SKY.at(hr, 1), if (layer == 0) .28f else 0f), android.graphics.PorterDuff.Mode.MULTIPLY)
+            cloudPaint.colorFilter = android.graphics.PorterDuffColorFilter(blend(cloudCol, sky(hr, 1), if (layer == 0) .28f else 0f), android.graphics.PorterDuff.Mode.MULTIPLY)
             cloudPaint.alpha = ((if (night > .5f) 120 else 245) * (if (layer == 0) .8f else 1f)).toInt()
             for (cl in clouds) if (cl.layer == layer) {
                 src.set(0, 0, sprites[cl.sprite].width, sprites[cl.sprite].height)
-                dst.set(cl.x - cl.size * 1.1f, cl.y - cl.size * .55f, cl.x + cl.size * 1.1f, cl.y + cl.size * .55f); c.drawBitmap(sprites[cl.sprite], src, dst, cloudPaint)
+                // Bad weather: they swell until they close the sky.
+                val cs = cl.size * (1f + 1.15f * closed)
+                dst.set(cl.x - cs * 1.1f, cl.y - cs * .55f, cl.x + cs * 1.1f, cl.y + cs * .55f); c.drawBitmap(sprites[cl.sprite], src, dst, cloudPaint)
             }
         }
         // birds, a flock crossing the sky
@@ -580,10 +629,13 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
             val f = ((time * (.02f + i * .006f) + i * .27f) % 1f)
             val x = -w * .4f + f * w * 1.8f; val y = h * (.70f + i * .06f) + sin(time * .3f + i) * h * .012f
             dst.set(x - w * .55f, y - h * .05f, x + w * .55f, y + h * .05f)
-            addPaint.alpha = ((1f - night * .7f) * 56f * sin(PI.toFloat() * f)).toInt().coerceIn(0, 255); c.drawBitmap(glow, src, dst, addPaint)
+            addPaint.alpha = ((1f - night * .7f) * 56f * (1f - .8f * closed) * sin(PI.toFloat() * f)).toInt().coerceIn(0, 255); c.drawBitmap(glow, src, dst, addPaint)
         }
         addPaint.colorFilter = null
         drawGrass(c, hr, night)
+        // Frost and snow glitter where the light catches a crystal.
+        if (white > .15f) { src.set(0, 0, seedSprite.width, seedSprite.height)
+            for (k in sparkles) { val f = sin(time * k[3] + k[2]); if (f < .6f) continue; val y = horizon + h * .1f + k[1] * (h - horizon - h * .1f); val r = m * .0045f * (f - .6f) / .4f * (.5f + k[1]); addPaint.alpha = (255 * white.coerceAtMost(.9f) * (1f - .4f * night)).toInt(); dst.set(k[0] - r, y - r, k[0] + r, y + r); c.drawBitmap(seedSprite, src, dst, addPaint) } }
         for (wv in waves) {
             val f = wv.age / 2.4f; val r = f * m * .45f
             dst.set(wv.x - r, wv.y - r * .45f, wv.x + r, wv.y + r * .45f); src.set(0, 0, ring.width, ring.height)
@@ -595,11 +647,13 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
 
     /** Blades along the two nearest hills, all leaning with a wave of wind that travels across the field. */
     private fun drawGrass(c: Canvas, hr: Float, night: Float) {
-        val near = GRASS.at(hr, 1); val far = GRASS.at(hr, 0)
+        val near = grass(hr, 1); val far = grass(hr, 0)
         val colors = intArrayOf(blend(near, 0xFF000000.toInt(), .22f), near, blend(blend(near, far, .35f), 0xFFFFFFE0.toInt(), .22f * (1f - night)))
         val counts = IntArray(3)
         val gustPhase = time * 1.1f
-        for (i in 0 until nBlades) {
+        // Under the snow only the tallest stalks still show.
+        val lying = wx?.pile ?: 0f; val shown = (nBlades * (1f - .965f * (lying * 1.9f).coerceAtMost(1f))).toInt()
+        for (i in 0 until shown) {
             val x = bladeX[i]
             // blades cover the two nearest hills right down to the bottom; the nearer, the bigger
             val hillIdx = if (i % 3 == 0) 2 else 3
@@ -608,7 +662,7 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
             val y = edge + bladeT[i] * (bottom - edge)
             if (y > h) continue
             val near01 = ((y - horizon) / (h - horizon)).coerceIn(0f, 1f)
-            val len = m * (.006f + .05f * near01 * near01) * bladeH[i]
+            val len = m * (.006f + .05f * near01 * near01) * bladeH[i] * (1f - .3f * lying)
             // wind: a slow big wave plus a quicker flutter, stronger on the crest of each gust
             val gust = sin(x * .0065f - gustPhase) * .5f + .5f
             val sway = (sin(time * 1.7f + bladePh[i] + x * .01f) * .35f + gust * 1.1f - .2f) * len * .55f
@@ -616,9 +670,10 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
             val arr = lines[s]
             arr[k] = x; arr[k + 1] = y; arr[k + 2] = x + sway; arr[k + 3] = y - len
         }
+        if (lying > .05f) for (s in 0..2) colors[s] = blend(colors[s], blend(0xFF9AA0A6.toInt(), 0xFF1A2438.toInt(), night * .8f), (lying * 1.6f).coerceAtMost(.9f))
         for (s in 0..2) {
             if (counts[s] == 0) continue
-            bladePaint.color = colors[s]; bladePaint.strokeWidth = m * (.0013f + .0008f * s)
+            bladePaint.color = colors[s]; bladePaint.strokeWidth = m * (.0013f + .0008f * s) * (1f - .55f * (lying * 1.9f).coerceAtMost(1f))
             c.drawLines(lines[s], 0, counts[s], bladePaint)
         }
     }
@@ -630,7 +685,7 @@ class BlissScene(w: Int, h: Int) : Scene(w, h, 7) {
  * -------------------------------------------------------------------------------------------------- */
 
 /** Seamless fractal noise (0..1), so it can be tiled and scrolled without a visible edge. */
-private fun noiseTile(n: Int, seed: Long, octaves: Int): FloatArray {
+internal fun noiseTile(n: Int, seed: Long, octaves: Int): FloatArray {
     val out = FloatArray(n * n); var amp = 1f; var total = 0f
     for (o in 0 until octaves) {
         val cells = 4 shl o; val r = Random(seed + o * 101)
@@ -814,14 +869,15 @@ class SuperScene(w: Int, h: Int) : Scene(w, h, 21) {
 }
 
 /** Runs a scene for a configuration: follows the clock, applies the rules and the colour shift. */
-class SceneRunner(private val w: Int, private val h: Int) {
+/** [now]: everything has to be finished at once, for a still picture. */
+class SceneRunner(private val w: Int, private val h: Int, private val now: Boolean = false) {
     private val scenes = HashMap<String, Scene>()
     private val env = Env(12f, 100, false)
     private var clock = 0f
     private val hue = Paint()
     private val weather = WeatherLayer(w, h)
 
-    private fun scene(id: String) = scenes.getOrPut(id) { when (id) { "bliss" -> BlissScene(w, h); "super" -> SuperScene(w, h); else -> AquaScene(w, h) } }
+    private fun scene(id: String) = scenes.getOrPut(id) { when (id) { "bliss" -> BlissScene(w, h); "super" -> SuperScene(w, h); else -> AquaScene(w, h, now) } }
 
     /** The configuration after the rules and the battery have had their say. */
     fun effective(cfg: SceneConfig): Pair<String, Int> {
@@ -848,7 +904,7 @@ class SceneRunner(private val w: Int, private val h: Int) {
         val base = effective(cfg).first
         weather.lowPower = Weather.lowPower
         weather.step(dt, base, Weather.conditions(), Weather.season())
-        env.ceiling = if (base == "aqua") weather.ceiling() else null; env.iced = weather.iced; env.onFreeze = weather::freezeIn
+        env.weather = weather
         scene(base).step(dt, env, cfg)
     }
 
@@ -870,14 +926,14 @@ class SceneRunner(private val w: Int, private val h: Int) {
         }
     }
 
-    fun tap(x: Float, y: Float, cfg: SceneConfig) { val base = effective(cfg).first; if (base != "aqua" || !weather.tap(x, y)) scene(base).tap(x, y) }
+    fun tap(x: Float, y: Float, cfg: SceneConfig) { scene(effective(cfg).first).tap(x, y) }
     fun hour() = env.hour
 
     companion object {
         /** A still picture of a scene at some hour, for previews and when the live wallpaper is off. */
         fun still(cfg: SceneConfig, w: Int, h: Int, hour: Float? = null): Bitmap {
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val r = SceneRunner(w, h)
+            val r = SceneRunner(w, h, now = true)
             val c = cfg.copy(fixedHour = hour ?: if (cfg.fixedHour >= 0) cfg.fixedHour else java.time.LocalTime.now().let { it.hour + it.minute / 60f })
             repeat(6) { r.update(.5f, c, 100, false) }
             r.draw(Canvas(b), c)

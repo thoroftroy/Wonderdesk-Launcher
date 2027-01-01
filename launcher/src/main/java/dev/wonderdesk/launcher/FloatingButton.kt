@@ -38,6 +38,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -149,6 +150,8 @@ object AssistActions {
     fun powerOnly(c: Context) = prefs(c).getBoolean("powerOnly", true)
     /** Is the Launcher the chosen Digital assistant app (so holding the power button opens this menu)? */
     fun isAssistant(c: Context) = runCatching { android.provider.Settings.Secure.getString(c.contentResolver, "assistant").orEmpty().startsWith(c.packageName + "/") }.getOrDefault(false)
+    /** Chosen as the assistant with an older version: Android then still opens a screen for it, and calls shrink. Choosing it once more fixes that. */
+    fun oldAssistant(c: Context) = isAssistant(c) && runCatching { android.provider.Settings.Secure.getString(c.contentResolver, "assistant").orEmpty().endsWith("AssistEntryActivity") }.getOrDefault(false)
     fun powerOnlyActive(c: Context) = powerOnly(c) && isAssistant(c)
     fun accentId(c: Context) = prefs(c).getString("accent", "look") ?: "look"
     fun gesture(c: Context, k: String) = prefs(c).getString("g_$k", when (k) { "tap" -> "menu"; "long" -> "hide"; else -> "none" }) ?: "none"
@@ -188,7 +191,7 @@ object AssistActions {
 
     /** One tap makes a new note in a Ripple notepad (kept in sync with your computer) and opens it in Scribble. */
     private fun quickRippleNote(s: Context) {
-        runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.ripple", "dev.wonderdesk.ripple.QuickNoteActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+        runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.ripple", "dev.wonderdesk.ripple.QuickNoteActivity").addFlags(OVER)) }
     }
 
     /** No receiver permission here: that asks whether Memories holds its own permission, which it did not, and Android dropped every command. */
@@ -199,6 +202,9 @@ object AssistActions {
         val comp = la.getActivityList(pkg, android.os.Process.myUserHandle()).firstOrNull()?.componentName ?: return
         runCatching { s.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(comp).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED).apply(extra)) }
     }
+
+    /** For small windows over what you are doing. "No user action": or a call in the app below takes it for leaving and shrinks. */
+    private const val OVER = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION
 
     /** Runs one shortcut from the accessibility service. */
     fun run(s: AccessibilityService, id: String) {
@@ -221,14 +227,17 @@ object AssistActions {
             id == "rec" || id == "recfull" || id == "recclip" -> {
                 // No prompts: the accessibility service presses Start on Android's screen-capture permission for the next few seconds.
                 AutoConfirm.arm()
-                runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.memories", "dev.wonderdesk.cinema.RecordActivity").putExtra("clip", if (id == "recfull") false else if (id == "recclip") true else recClip(s)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+                runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.memories", "dev.wonderdesk.cinema.RecordActivity").putExtra("clip", if (id == "recfull") false else if (id == "recclip") true else recClip(s)).addFlags(OVER)) }
             }
             id == "clip" -> if (AssistState.writing) toCinema(s, RecorderBridge.SAVE_CLIP) else toCinema(s, RecorderBridge.CLIP)
             id == "snap" -> toCinema(s, RecorderBridge.SNAP)
             id == "newnote" -> if (noteTarget(s) == "ripple") quickRippleNote(s) else openApp(s, "dev.wonderdesk.scribble") { putExtra("new", true) }
             id == "safelock" -> SafeState.ask(s, lock = true)
-            id == "safeunlock" -> runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.wayfinder", "dev.wonderdesk.wayfinder.SafeUnlockActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+            id == "safeunlock" -> runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.wayfinder", "dev.wonderdesk.wayfinder.SafeUnlockActivity").addFlags(OVER)) }
             id == "safeopen" -> openApp(s, "dev.wonderdesk.wayfinder") { putExtra("tab", "safe") }
+            id.startsWith("wf:") -> openApp(s, "dev.wonderdesk.wayfinder") {
+                when (val to = id.removePrefix("wf:")) { "search" -> putExtra("search", true); "browse", "network", "trash" -> putExtra("tab", to); else -> putExtra("path", android.os.Environment.getExternalStorageDirectory().path + "/" + to) }
+            }
             id == "ripplenote" -> quickRippleNote(s)
             id == "ripplenotes" -> openApp(s, "dev.wonderdesk.ripple") { putExtra("open", "notepads") }
             id == "ripplefiles" -> openApp(s, "dev.wonderdesk.ripple") { putExtra("open", "files") }
@@ -242,7 +251,7 @@ object AssistActions {
                     ?: runCatching { s.rootInActiveWindow?.packageName?.toString() }.getOrNull()
                 val pkg = here?.takeIf { it != s.packageName && it != "com.android.systemui" && it != "dev.wonderdesk.vault" }.orEmpty()
                 runCatching { s.startActivity(Intent().setClassName("dev.wonderdesk.vault", "dev.wonderdesk.vault.QuickLookActivity").putExtra("pkg", pkg)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }.onFailure { openApp(s, "dev.wonderdesk.vault") }
+                    .addFlags(OVER)) }.onFailure { openApp(s, "dev.wonderdesk.vault") }
             }
         }
     }
@@ -288,6 +297,7 @@ class FloatingButton(private val s: AccessibilityService) {
     private var buttonView: ComposeView? = null
     private var panelView: ComposeView? = null
     private var panelParams: WindowManager.LayoutParams? = null
+    private var panelHeight = 0
     private val panelOpen = mutableStateOf(false)
     private val anchor = mutableStateOf(intArrayOf(0, 0, 0, 0))
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -374,8 +384,15 @@ class FloatingButton(private val s: AccessibilityService) {
     /** The menu is built once, right after the button, and kept ready (a 1 pixel window nobody can touch), so opening it is instant. */
     private fun addPanel() {
         if (panelView != null) return
-        val p = lp(1, 1); p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val p = lp(1, 1)
+        p.flags = (p.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()) or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if (android.os.Build.VERSION.SDK_INT >= 30) p.setFitInsetsTypes(0)
         val v = compose { PanelBody() }
+        v.setOnTouchListener { _, event ->
+            if (event.action == android.view.MotionEvent.ACTION_OUTSIDE) closePanel()
+            false
+        }
         runCatching { wm.addView(v, p) }.onSuccess { panelView = v; panelParams = p }
     }
 
@@ -391,12 +408,33 @@ class FloatingButton(private val s: AccessibilityService) {
         val v = panelView ?: return; val p = panelParams ?: return
         handler.removeCallbacksAndMessages(null)
         anchor.value = intArrayOf(bp.x, bp.y, bp.width, bp.height)
-        p.width = WindowManager.LayoutParams.MATCH_PARENT; p.height = WindowManager.LayoutParams.MATCH_PARENT
+        p.width = minOf((356 * dm.density).toInt(), dm.widthPixels - (24 * dm.density).toInt())
+        p.height = WindowManager.LayoutParams.WRAP_CONTENT
         p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        runCatching { wm.updateViewLayout(v, p) }
+        positionPanel(panelHeight)
         AssistState.ask(s); SafeState.ask(s)
         runCatching { s.sendBroadcast(Intent("dev.wonderdesk.assist.REFRESH").setPackage("dev.wonderdesk.ripple")) }
         panelOpen.value = true
+    }
+
+    private fun positionPanel(height: Int) {
+        panelHeight = height
+        val p = panelParams ?: return
+        val v = panelView ?: return
+        val insets = if (android.os.Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()) else null
+        val edge = (12 * dm.density).toInt()
+        val top = (insets?.top ?: (24 * dm.density).toInt()) + edge
+        val bottom = dm.heightPixels - (insets?.bottom ?: (24 * dm.density).toInt()) - edge
+        val left = (insets?.left ?: 0) + edge
+        val right = dm.widthPixels - (insets?.right ?: 0) - edge
+        val a = anchor.value
+        p.x = (a[0] + a[2] / 2 - p.width / 2).coerceIn(left, (right - p.width).coerceAtLeast(left))
+        val below = a[1] + a[3] + edge
+        val above = a[1] - height - edge
+        p.y = (if (bottom - below >= height || bottom - below >= a[1] - top) below else above)
+            .coerceIn(top, (bottom - height).coerceAtLeast(top))
+        runCatching { wm.updateViewLayout(v, p) }
     }
 
     /** The menu was opened by the power button and the button should leave with it. */
@@ -426,35 +464,36 @@ class FloatingButton(private val s: AccessibilityService) {
         val look = LocalLook.current
         val skin = remember(look, accent) { PanelSkin.of(look, accent) }
         val open = panelOpen.value
-        val bx = anchor.value[0]; val by = anchor.value[1]; val bw = anchor.value[2]; val bh = anchor.value[3]
         val acts = AssistActions.live(context)
         val density = dm.density
         val cols = 4
-        val panelW = minOf(356f, dm.widthPixels / density - 20f).dp
-        // The real height is measured, so the panel sits right by the button whatever it holds.
-        var measured by remember { mutableIntStateOf((420 * density).toInt()) }
-        val panelWpx = panelW.value * density; val panelHpx = measured.toFloat()
-        val cx = bx + bw / 2f
-        val px = (cx - panelWpx / 2f).coerceIn(8 * density, (dm.widthPixels - panelWpx - 8 * density).coerceAtLeast(8 * density))
-        val gap = 10 * density; val edge = 32 * density
-        val roomBelow = dm.heightPixels - edge - (by + bh + gap); val roomAbove = by - gap - edge
-        val below = roomBelow >= panelHpx || roomBelow >= roomAbove
-        val py = (if (below) by + bh + gap else by - panelHpx - gap).coerceIn(edge, (dm.heightPixels - edge - panelHpx).coerceAtLeast(edge))
-        // The menu grows out of the button and shrinks back into it, quickly.
-        val origin = TransformOrigin(((cx - px) / panelWpx).coerceIn(0f, 1f), if (below) 0f else 1f)
+        val panelW = minOf(356f, dm.widthPixels / density - 24f).dp
+        val maxHeight = minOf(560f, dm.heightPixels / density * .68f).dp
+        val scroll = rememberScrollState()
         /** Runs a control. Some stay on the panel, where you see it happen; the rest close it first. */
         fun press(id: String, close: Boolean) { if (close) { closePanel(); if (id.isNotEmpty()) handler.postDelayed({ AssistActions.run(s, id) }, 180) } else AssistActions.run(s, id) }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (open) .34f else 0f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closePanel() }) {
-            AnimatedVisibility(open, Modifier.offset { IntOffset(px.roundToInt(), py.roundToInt()) }, enter = scaleIn(tween(110), initialScale = .5f, transformOrigin = origin) + fadeIn(tween(90)),
-                exit = scaleOut(tween(90), targetScale = .5f, transformOrigin = origin) + fadeOut(tween(80))) {
+        AnimatedVisibility(open, enter = fadeIn(tween(90)), exit = fadeOut(tween(80))) {
                 val shape = RoundedCornerShape(24.dp)
-                Column(Modifier.width(panelW).heightIn(max = (dm.heightPixels / density - 64f).dp).onSizeChanged { measured = it.height }.shadow(16.dp, shape).clip(shape).panelBackdrop(skin, moving = !rememberBatterySaver()).border(1.dp, skin.edge, shape)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                Column(Modifier.width(panelW).heightIn(max = maxHeight).onSizeChanged { size ->
+                    panelView?.post { if (panelOpen.value) positionPanel(size.height) }
+                }.clip(shape).panelBackdrop(skin, moving = !rememberBatterySaver()).border(1.dp, skin.edge, shape).padding(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Quick controls", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = skin.text)
+                        androidx.compose.material3.IconButton(onClick = { closePanel() }) { Icon(WonderIcons.Close, "Close quick controls", tint = skin.soft) }
+                    }
+                    // Fades out at an edge with more behind it.
+                    Column(Modifier.weight(1f, fill = false).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
+                        drawContent(); val f = 26.dp.toPx(); val clear = Color.Transparent; val full = Color.Black
+                        if (scroll.canScrollForward) drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(full, clear), size.height - f, size.height), androidx.compose.ui.geometry.Offset(0f, size.height - f), androidx.compose.ui.geometry.Size(size.width, f), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                        if (scroll.canScrollBackward) drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(clear, full), 0f, f), size = androidx.compose.ui.geometry.Size(size.width, f), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                    }.verticalScroll(scroll)) {
+                    if (open && remember(open) { AssistActions.oldAssistant(context) }) Text("Calls shrink when you open this with the power button. Tap to fix it: choose None, then Wonderdesk Launcher again.", Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(skin.tile)
+                        .clickable { closePanel(); runCatching { s.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = skin.text)
                     if (AssistCards.enabled(context)) {
                         MemoriesControls(s, skin) { id, close -> press(id, close) }
                         RippleControls(s, skin) { id, close -> press(id, close) }
-                        SafeControls(s, skin) { id, close -> press(id, close) }
-                        AssistCardsSection(skin) { closePanel() }
+                        WayfinderControls(s, skin) { id, close -> press(id, close) }
+                        AssistCardsSection(skin, scrollable = false) { closePanel() }
                     }
                     if (acts.isEmpty()) Text("Restore the default shortcuts", Modifier.padding(6.dp).clip(RoundedCornerShape(16.dp)).background(skin.tile).clickable { AssistActions.resetChosen(context) }.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = skin.accent)
                     acts.chunked(cols).forEach { row ->
@@ -472,8 +511,8 @@ class FloatingButton(private val s: AccessibilityService) {
                             repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
+                    }
                 }
-            }
         }
     }
 
