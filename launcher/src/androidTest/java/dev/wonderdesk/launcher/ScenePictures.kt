@@ -58,6 +58,19 @@ class ScenePictures {
         assertTrue("longest step ${longest / 1_000_000} ms", longest < 120_000_000)
     }
 
+    /** Bubbles rising to the surface in the rain, a picture every few tenths of a second side by side: they have to move with the surface, not across it. */
+    @Test fun risingInRain() {
+        val out = File(context.getExternalFilesDir(null), "rising").apply { deleteRecursively(); mkdirs() }
+        for (weather in listOf("rain", "freezing")) {
+            Weather.previewWeather = weather
+            val b = Bitmap.createBitmap(1080, 2410, Bitmap.Config.ARGB_8888); val c = Canvas(b); val run = SceneRunner(1080, 2410, now = true); val cfg = SceneConfig("aqua", 13f)
+            repeat(420) { run.update(.033f, cfg, 100, false) }
+            val strip = Bitmap.createBitmap(540 * 6, 1205, Bitmap.Config.ARGB_8888); val sc = Canvas(strip)
+            for (i in 0 until 6) { run.draw(c, cfg); sc.drawBitmap(b, null, android.graphics.Rect(540 * i, 0, 540 * i + 536, 1205), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)); repeat(24) { run.update(.033f, cfg, 100, false) } }
+            File(out, "$weather.jpg").outputStream().use { strip.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+    }
+
     /** The wallpaper draws with the graphics chip: that has to give the same picture as the previews. */
     @Test fun sameOnTheGraphicsChip() {
         val out = File(context.getExternalFilesDir(null), "scenes").apply { mkdirs() }

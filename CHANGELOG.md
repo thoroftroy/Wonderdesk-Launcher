@@ -1,5 +1,10 @@
 # Launcher changelog
 
+## v0.17.1
+
+- **Bubbles belong to the water in the rain** (reported 2 January). They used to float straight across the surface and its rings at full size. Now they rise away from you, smaller and slower towards the surface, meet their own reflection, spread out against it and burst into a ring exactly there
+- Under ice the same perspective applies, and bubbles that reach it lie flat against it. Many stayed round balls
+
 ## v0.17.0
 
 - **Ice and snow under water, all new** (reported 26 December). No more strip of ice over the same old water: in the cold you look up at a frozen ceiling that runs away into the distance, with plates, cracks, frost and frozen-in bubbles, and the sun behind it. The water itself turns clear polar blue, slow and quiet, frost grows in the corners, and the bubbles carry feathers of ice. On clear freezing nights there are northern lights above. Snow lands on the ice flake by flake and slowly covers it, and the water below turns pale

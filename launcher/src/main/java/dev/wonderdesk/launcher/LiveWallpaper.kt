@@ -152,6 +152,12 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     private class B(var x: Float, var y: Float, val r: Float, val speed: Float, val sway: Float, val phase: Float, val alpha: Int) {
         /** Seconds spent pressed against the ice, and how long until it freezes in. */
         var stuck = 0f; var hold = 5f + (phase * 1.7f)
+        /** Which spot of the surface it rises to, 0 far away to 1 right above you: mostly chance, large ones a little nearer. */
+        var spot = 0f
+        /** How large it looks now next to [r]: with a surface in view it rises away from you. */
+        var k = 1f
+        /** Where it meets the surface, and seconds since the surface came down past it. */
+        var top = Float.NaN; var lost = 0f
     }
     private val rnd = Random(seed)
     private val m = max(w, h).toFloat()
@@ -164,6 +170,10 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
      * burst; under ice they spread out flat, slide along to a higher spot and after a while freeze in ([onFreeze]). Null: no surface in view.
      */
     var ceiling: ((Float, Float) -> Float)? = null
+    /** How large things look at a height of that surface, and how much of this perspective applies (0 to 1, as rain or ice come and go). */
+    var sizeAt: (Float) -> Float = { 1f }
+    var depth = 0f
+    private fun seen(y: Float, top: Float): Float { val up = ((h - y) / (h - top).coerceAtLeast(1f)).coerceIn(0f, 1f); return 1f + (sizeAt(top) * .8f - 1f) * up * depth }
     /** How frosted the bubbles look, 0 to 1. */
     var frost = 0f
     /** A bubble reached open water: where, and how near it was. */
@@ -195,20 +205,20 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
     fun popAt(px: Float, py: Float): Boolean {
         if (!popping) return false
         var best: B? = null; var bd = Float.MAX_VALUE
-        for (b in bubbles) { val x = b.x + sway(b); val d = (x - px) * (x - px) + (b.y - py) * (b.y - py); val reach = b.r + m0 * .03f; if (d < reach * reach && d < bd) { bd = d; best = b } }
+        for (b in bubbles) { val x = b.x + sway(b); val d = (x - px) * (x - px) + (b.y - py) * (b.y - py); val reach = b.r * b.k + m0 * .03f; if (d < reach * reach && d < bd) { bd = d; best = b } }
         val b = best ?: return false
-        pops.add(Pop(b.x + sway(b), b.y, b.r, ice = b.stuck > .5f))
+        pops.add(Pop(b.x + sway(b), b.y, b.r * b.k, ice = iced && b.stuck > .5f))
         again(b); b.y += h * .3f
         return true
     }
     private val m0 get() = max(w, h).toFloat()
     /** Sends a bubble back to the bottom. */
-    private fun again(b: B) { val n = spawn(false); b.x = n.x; b.y = n.y; b.stuck = 0f }
+    private fun again(b: B) { val n = spawn(false); b.x = n.x; b.y = n.y; b.stuck = 0f; b.lost = 0f; b.k = 1f; b.top = Float.NaN }
 
     private fun spawn(anywhere: Boolean): B {
         val r = m * (.006f + rnd.nextFloat() * rnd.nextFloat() * .03f)
         return B(rnd.nextFloat() * w, if (anywhere) rnd.nextFloat() * h else h + r * 2 + rnd.nextFloat() * h * .2f, r,
-            m * (.025f + rnd.nextFloat() * .05f) * (.6f + r / (m * .02f) * .5f), w * (.006f + rnd.nextFloat() * .018f), rnd.nextFloat() * 6.28f, 90 + rnd.nextInt(150))
+            m * (.025f + rnd.nextFloat() * .05f) * (.6f + r / (m * .02f) * .5f), w * (.006f + rnd.nextFloat() * .018f), rnd.nextFloat() * 6.28f, 90 + rnd.nextInt(150)).also { it.spot = .03f + .54f * (.35f * near(r) + .65f * (it.phase * 7.3f % 1f)) }
     }
 
     private fun makeSprite(n: Int): Bitmap {
@@ -247,15 +257,21 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
         val slow = 1f - .45f * cold
         val active = (bubbles.size * busy).toInt().coerceAtLeast(3)
         bubbles.forEachIndexed { i, b ->
-            val at = near(b.r); val top = ceiling?.invoke(b.x, at)?.plus(b.r * .5f)
-            if (top == null || b.y > top) { b.y -= b.speed * dt * slow; b.stuck = (b.stuck - dt * 2f).coerceAtLeast(0f) }
-            if (top != null && b.y <= top) {
-                if (!iced) { if (b.y > top - b.r * 3f && b.y > 0f) onSurface?.invoke(b.x + sway(b), top, at); again(b) }
+            val at = b.spot; val edge = ceiling?.invoke(b.x, at); b.top = edge ?: Float.NaN; b.k = if (edge == null) 1f else seen(b.y, edge); val size = b.r * b.k; val top = edge?.plus(size * .4f)
+            // Once it touches it stays, also while it slides to a spot where the surface is a little higher.
+            val touch = top != null && b.y <= top + (if (b.stuck > 0f && b.lost == 0f) size * .5f else 0f)
+            if (!touch) { b.y -= b.speed * dt * slow * b.k; b.stuck = (b.stuck - dt * 2f).coerceAtLeast(0f) }
+            if (top != null && (touch || b.y <= top)) {
+                if (!iced) {
+                    // The surface came into view below it: it fades. Otherwise it spreads against the surface for a moment and bursts there.
+                    if (b.lost > 0f || b.y < top - size * 3f) { b.lost += dt; b.y -= b.speed * dt * slow * b.k; if (b.lost > .7f) again(b) }
+                    else { b.y = top; b.stuck += dt; if (b.stuck > .5f) { onSurface?.invoke(b.x + sway(b), edge, near(b.r)); again(b) } }
+                }
                 // The ice grew past it, or it has been there long enough.
-                else if (b.y < top - b.r * 3f || b.stuck > b.hold) { onFreeze?.invoke(b.x + sway(b), b.y - b.r * .3f, b.r); again(b); if (i >= active) b.y = h + b.r * 4 }
+                else if (b.y < top - size * 3f || b.stuck > b.hold) { onFreeze?.invoke(b.x + sway(b), b.y - size * .3f, size); again(b); if (i >= active) b.y = h + b.r * 4 }
                 else {
                     b.stuck += dt; b.y = top
-                    val reach = b.r * 1.5f; val slope = (ceiling!!(b.x + reach, at) - ceiling!!(b.x - reach, at)) / reach
+                    val reach = size * 1.5f; val slope = (ceiling!!(b.x + reach, at) - ceiling!!(b.x - reach, at)) / reach
                     b.x = (b.x - slope * m * .03f * dt).coerceIn(b.r, w - b.r)
                 }
             }
@@ -271,11 +287,11 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
             val vents = 3; val n = (dt * 110f).toInt().coerceAtLeast(1)
             repeat(n) { if (burst.size < 420) { val v = (rnd.nextInt(vents) + .5f) / vents; burst.add(floatArrayOf(w * (v + (rnd.nextFloat() - .5f) * .35f), h + rnd.nextFloat() * h * .05f, m * (.003f + rnd.nextFloat() * rnd.nextFloat() * .012f), m * (.12f + rnd.nextFloat() * .16f), rnd.nextFloat() * 6.28f)) } }
         }
-        if (burst.isNotEmpty()) { val it = burst.iterator(); while (it.hasNext()) { val q = it.next(); q[1] -= q[3] * dt * slow; q[0] += sin(t * 3f + q[4]) * m * .02f * dt; if (q[1] < (ceiling?.invoke(q[0], near(q[2])) ?: (-q[2] * 3))) it.remove() } }
+        if (burst.isNotEmpty()) { val it = burst.iterator(); while (it.hasNext()) { val q = it.next(); q[1] -= q[3] * dt * slow; q[0] += sin(t * 3f + q[4]) * m * .02f * dt; if (q[1] < (ceiling?.invoke(q[0], q[4] * 7.3f % 1f * .55f) ?: (-q[2] * 3))) it.remove() } }
     }
 
     /** Pressed against the ice a bubble lies still; in open water it sways. */
-    private fun sway(b: B) = sin(t * .6f + b.phase) * b.sway * (1f - flat(b))
+    private fun sway(b: B) = sin(t * .6f + b.phase) * b.sway * b.k * (1f - flat(b))
     private fun flat(b: B): Float { val f = (b.stuck / .7f).coerceIn(0f, 1f); return f * f * (3 - 2 * f) }
 
     fun draw(c: Canvas) {
@@ -284,16 +300,21 @@ class BubbleField(private val w: Int, private val h: Int, count: Int = 26, seed:
             val x = b.x + sway(b); val f = flat(b)
             // A little wobble as it hits the ice, then wide and flat.
             val hit = if (b.stuck > 0f) sin(b.stuck * 14f) * .16f * (1f - (b.stuck / .9f)).coerceAtLeast(0f) else 0f
-            val rx = b.r * (1f + .75f * f + hit); val ry = b.r * (1f - .56f * f - hit)
+            val r = b.r * b.k; val rx = r * (1f + .75f * f + hit); val ry = r * (1f - .56f * f - hit); val here = 1f - (b.lost / .7f).coerceAtMost(1f)
+            // Water is a mirror from below: its reflection comes down to meet it, so you see where it will touch.
+            if (!b.top.isNaN() && !iced && depth > 0f) {
+                val gap = b.y - r * .4f - b.top; val close = 1f - gap / (h * .15f)
+                if (gap >= 0f && close > 0f) { paint.alpha = (b.alpha * .5f * close * depth * (1f - f)).toInt(); val my = b.top - gap * .45f; c.save(); c.translate(x, my); c.scale(rx, -ry * .5f); dst.set(-1f, -1f, 1f, 1f); c.drawBitmap(sprite, src, dst, paint); c.restore() }
+            }
             dst.set(x - rx, b.y - ry, x + rx, b.y + ry)
             val cold = (frost * 1.5f).coerceAtMost(1f)
-            if (cold < 1f) { paint.alpha = (b.alpha * (1f - cold)).toInt(); c.drawBitmap(sprite, src, dst, paint) }
+            if (cold < 1f) { paint.alpha = (b.alpha * (1f - cold) * here).toInt(); c.drawBitmap(sprite, src, dst, paint) }
             // Each its own way round, so no two frost patterns look alike.
             if (cold > 0f) { paint.alpha = ((b.alpha + 60).coerceAtMost(255) * cold).toInt(); c.save(); c.translate(x, b.y); c.scale(rx, ry); c.rotate(b.phase * 57f); dst.set(-1f, -1f, 1f, 1f); c.drawBitmap(frosted, src, dst, paint); c.restore() }
         }
         if (burst.isNotEmpty()) {
             paint.alpha = 200
-            for (q in burst) { dst.set(q[0] - q[2], q[1] - q[2], q[0] + q[2], q[1] + q[2]); c.drawBitmap(sprite, src, dst, paint) }
+            for (q in burst) { val r = q[2] * (ceiling?.let { seen(q[1], it(q[0], q[4] * 7.3f % 1f * .55f)) } ?: 1f); dst.set(q[0] - r, q[1] - r, q[0] + r, q[1] + r); c.drawBitmap(sprite, src, dst, paint) }
         }
         if (pops.isNotEmpty()) {
             val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }

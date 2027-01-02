@@ -247,7 +247,7 @@ class AquaScene(w: Int, h: Int, now: Boolean = false) : Scene(w, h, 3) {
         waterTime += dt * (1f - ice * .8f)
         overhead.step(dt, ice, wx?.pile ?: 0f, rain, if (wx == null) 0f else wx.snowTint, wx?.lowPower == true)
         field.frost = ice; field.iced = ice > .3f
-        field.ceiling = if (ice > .3f || rain > .3f) overhead::meets else null
+        field.depth = ((max(ice, rain) - .1f) / .35f).coerceIn(0f, 1f); field.ceiling = if (field.depth > 0f) overhead::meets else null; field.sizeAt = overhead::scale
         field.onFreeze = overhead::freeze; field.onSurface = { x, y, near -> overhead.ring(x, y, .35f + .5f * near) }
         field.step(dt)
         scheduleEvents(dt, cfg, false) { val left = rnd.nextBoolean(); val f = Fish(if (left) -m * .1f else w + m * .1f, h * (.3f + rnd.nextFloat() * .4f), m * (.012f + rnd.nextFloat() * .01f), if (left) 1 else -1); fish.add(f); fishDir[f] = f.dir }

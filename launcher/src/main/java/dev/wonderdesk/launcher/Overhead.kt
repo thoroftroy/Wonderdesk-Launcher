@@ -45,11 +45,11 @@ class Overhead(private val w: Int, private val h: Int, private val now: Boolean)
     private var ice = 0f; private var rain = 0f; private var pile = 0f
 
     /** The size of things at [y] on the screen: 1 right above you, small in the distance. */
-    private fun scale(y: Float) = 1f - FAR * (y / reach).coerceIn(0f, 1f)
+    fun scale(y: Float) = 1f - FAR * (y / reach).coerceIn(0f, 1f)
     /** How flat a circle lying in the ceiling looks there. */
     private fun tilt(y: Float) = .26f + .30f * scale(y)
 
-    /** Where something rising at [x] meets the ceiling: what is close ([near] 1, large bubbles) high up, what is far lower down. */
+    /** Where something rising at [x] meets the ceiling: what is close ([near] 1) high up, what is far lower down. */
     fun meets(x: Float, near: Float): Float = reach * (.66f - .56f * near.coerceIn(0f, 1f)) + h * .006f * sin(x / w * 9f + near * 20f) + h * .003f * sin(x / w * 23f + near * 7f)
 
     // ---- rings and snowflakes: both live on the ceiling
